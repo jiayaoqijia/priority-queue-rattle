@@ -1,0 +1,48 @@
+// Copyright 2026 The priority-queue-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Uses a priority queue as a list of jobs, and proves that a job alone in a queue is the one that comes out.
+
+use priority_queue::PriorityQueue;
+
+/// A job alone in a queue comes out first, with its priority.
+pub fn alone(job: u64, priority: u32) -> Option<(u64, u32)>
+    ensures { result ≡ Some (job, priority) }
+{
+    let mut queue: PriorityQueue<u64, u32> = PriorityQueue::new();
+    queue.push(job, priority);
+    queue.pop()
+}
+
+#[unconfined]
+fn main() {
+    let mut jobs: PriorityQueue<u64, u32> = PriorityQueue::new();
+    jobs.push(1, 20);
+    jobs.push(2, 50);
+    jobs.push(3, 10);
+    jobs.push(4, 40);
+    assert!(jobs.len() == 4);
+    assert!(jobs.peek() == Some((&2, &50)));
+
+    // Job 3 becomes urgent, and job 2 is cancelled.
+    assert!(jobs.change_priority(&3, 90) == Some(10));
+    assert!(jobs.remove(&2) == Some((2, 50)));
+    // Pushing a job that is in already changes its priority, and gives the old one.
+    assert!(jobs.push(1, 45) == Some(20));
+
+    let mut order: u64 = 0;
+    loop {
+        match jobs.pop() {
+            Some((job, _)) => {
+                order = order.saturating_mul(10).saturating_add(job);
+            }
+            None => break,
+        }
+    }
+    assert!(order == 314);
+    println!("jobs came out in the order {}", order);
+
+    let back = alone(7, 3);
+    assert!(back == Some((7, 3)));
+    println!("a job alone comes out first: {}", back == Some((7, 3)));
+}

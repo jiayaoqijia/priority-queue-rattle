@@ -1,0 +1,278 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+
+-- Lists that are heaps: what a swap up or down keeps, and what taking a place out leaves. `at_swapped`, `raised`,
+-- `settled` and `lowered` are copied from Rattle's library (std/proofs/Collections/Heap.antt, Apache-2.0).
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use Greater, IsAtMost, IsTotalOrder, Less, Ordering
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans, flipped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_front, at_set, at_set_other, at_set_same, at_take, has_some, same_or_not
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.std.specs.Collections.BinaryHeap use
+    ChildrenAreAtMost, IsGreatest, IsHeap, IsHeapAround, IsHeapBut, parent
+from Rattle.indexmap.specs use last, swapped_out
+from native.List use get_elem?, get_elem?-eq-get_or, get_or_of_mem, length, length-append, length-take, lengths, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ∥∥₁_elim, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub at_swapped : (list : List A) (one other : ℕ) (x y : A) (k : ℕ) (z : A)
+      → HasAt (set (set list one y) other x) k z
+      → ((k ≡ other) × (z ≡ x)) ⊎ ((k ≡ one) × (z ≡ y)) ⊎ ((k ≢ other) × (k ≢ one) × HasAt list k z)
+  at_swapped list one other x y k _ found = elim (at_set (set list one y) other k x found) [
+    | inl second ↦ inl second
+    | inr rest ↦ elim (at_set list one k y rest.1) [
+      | inl first ↦ inr (inl first)
+      | inr neither ↦ inr (inr (rest.0, neither.0, neither.1))
+    ]
+  ]
+
+  -- What `swapped_out` leaves at each place.
+  pub at_swapped_out : (list : List A) (place k : ℕ) (e : A)
+      → place < length list
+      → get_elem? list (length list - 1) ≡ some e
+      → k < length list - 1
+      → get_elem? (swapped_out place list) k ≡ get_elem? (set list place e) k
+  at_swapped_out list place k e _ is_last below =
+      let stays : swapped_out place list ≡ take (length list - 1) (set list place e) =
+        ap (λ o. elim o [ some it ↦ take (length list - 1) (set list place it) | none ↦ [] ]) is_last in
+      ap (λ it. get_elem? it k) stays ∙ at_take (set list place e) (length list - 1) k below
+
+  pub length_swapped_out : (list : List A) (place : ℕ) (e : A)
+      → get_elem? list (length list - 1) ≡ some e
+      → length (swapped_out place list) ≡ length list - 1
+  length_swapped_out list place e is_last =
+      let stays : swapped_out place list ≡ take (length list - 1) (set list place e) =
+        ap (λ o. elim o [ some it ↦ take (length list - 1) (set list place it) | none ↦ [] ]) is_last in
+      ap length stays ∙ omega only (length-take (length list - 1) (set list place e), lengths)
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  pub raised : (list : List A) (place up : ℕ) (low high : A)
+      → 0 < place × (up ≡ parent place)
+      → HasAt list place high
+      → HasAt list up low
+      → IsAtMost cmp low high
+      → IsHeapBut cmp list place
+      → IsHeapBut cmp (set (set list place low) up high) up
+  raised list place up low high above _ is_low below (heap, _) =
+      let cases = at_swapped list place up high low in
+      ((λ child x y positive other apart is_x is_y. grind only (above, positive, other, apart,
+            is_low, cases child x is_x, cases _ y is_y, heap.0 child x y,
+            λ (e : HasAt list (parent place) low). heap.1 low above.0 e child x),
+          λ y has_parent is_y child x positive under is_x.
+            let higher : IsAtMost cmp low y =
+              grind only (above, has_parent, is_low, cases _ y is_y, heap.0 up low y) in
+            grind only (above, positive, under, higher, is_low, cases child x is_x,
+              heap.0 child x low, at_most_trans order x low y)),
+        λ y is_y child x positive under is_x. grind only (above, positive, under, below, is_low,
+          cases _ y is_y, cases child x is_x, heap.0 child x low, at_most_trans order x low high))
+
+  pub settled : (list : List A) (place : ℕ)
+      → IsHeapBut cmp list place
+      → ((x y : A)
+          → 0 < place
+          → HasAt list place x
+          → HasAt list (parent place) y
+          → IsAtMost cmp x y)
+      → IsHeap cmp list
+  settled list place (heap, children) last _ y is_y child x positive under is_x = grind only (is_y,
+      positive, under, is_x, heap.0 child x y, last x y,
+      λ (e : HasAt list place y). children y e child x)
+
+  pub lowered : (list : List A) (place down : ℕ) (value greater : A)
+      → 0 < down × (parent down ≡ place)
+      → HasAt list down greater
+      → ChildrenAreAtMost cmp list place greater
+      → IsHeapAround cmp list place
+      → IsHeapAround cmp (set (set list place greater) down value) down
+  lowered list place down value greater below is_greater best heap =
+      let cases = at_swapped list place down value greater in
+      (λ child x y positive other apart is_x is_y. grind only (below, is_greater, positive, other,
+          apart, cases child x is_x, cases _ y is_y, heap.0 child x y, best child x,
+          λ (above : 0 < place) (e : HasAt list (parent place) y). heap.1 y above e down greater),
+        λ y _ is_y child x positive under is_x. grind only (below, is_greater, positive, under,
+          cases child x is_x, cases _ y is_y, heap.0 child x greater))
+
+  -- ---- New
+
+  -- A pair that moves up stops below one that isn't less, and then only its own children may be out of order.
+  pub raised_around : (list : List A) (place up : ℕ) (low high : A)
+      → 0 < place × (up ≡ parent place)
+      → HasAt list place high
+      → HasAt list up low
+      → cmp low high ≡ Less
+      → IsHeapAround cmp list place
+      → IsHeapBut cmp (set (set list place low) up high) up
+  raised_around list place up low high above is_high is_low less heap =
+      let cases = at_swapped list place up high low in
+      let below : IsAtMost cmp low high = λ e. grind only (less, e) in
+      ((λ child x y positive other apart is_x is_y. grind only (above, positive, other, apart,
+            is_low, cases child x is_x, cases _ y is_y, heap.0 child x y,
+            λ (e : HasAt list (parent place) low). heap.1 low above.0 e child x),
+          λ y has_parent is_y child x positive under is_x.
+            let higher : IsAtMost cmp low y =
+              grind only (above, has_parent, is_low, cases _ y is_y, heap.0 up low y) in
+            grind only (above, positive, under, higher, is_low, cases child x is_x,
+              heap.0 child x low, at_most_trans order x low y, heap.1 low above.0 (subst (λ u. HasAt list u low) above.1 is_low) child x)),
+        λ y is_y child x positive under is_x. grind only (above, positive, under, below, is_low,
+          cases _ y is_y, cases child x is_x, heap.0 child x low, at_most_trans order x low high,
+          heap.1 low above.0 (subst (λ u. HasAt list u low) above.1 is_low) child x))
+
+  -- A pair that isn't less than its parent stays.
+  pub at_most_of_not_less : (x y : A) → cmp y x ≢ Less → IsAtMost cmp x y
+  at_most_of_not_less x y not_less greater = not_less (grind only (greater, order.antisymm x y))
+
+  pub around_of_heap : (list : List A) (place : ℕ) → IsHeap cmp list → IsHeapAround cmp list place
+  around_of_heap list place heap =
+      (λ child x y positive _ _ is_x is_y. heap (parent child) y is_y child x positive refl is_x,
+        λ y positive is_y child x child_positive under is_x.
+          let (z, is_z) = has_some list place
+            (omega only (at_bound list child is_x, child_positive, under)) in
+          at_most_trans order x z y (heap place z is_z child x child_positive under is_x)
+            (heap (parent place) y is_y place z positive refl is_z))
+
+  pub under_of_heap : (list : List A) (place : ℕ) → IsHeap cmp list
+      → (x y : A) → 0 < place → HasAt list place x → HasAt list (parent place) y → IsAtMost cmp x y
+  under_of_heap list place heap x y positive is_x is_y = heap (parent place) y is_y place x positive refl is_x
+
+  -- A place of a heap gets another value: only that place may be out of order.
+  pub set_around : (list : List A) (place : ℕ) (v : A)
+      → place < length list
+      → IsHeap cmp list
+      → IsHeapAround cmp (set list place v) place
+  set_around list place v inside heap =
+      let (z, is_z) = has_some list place inside in
+      (λ child x y positive other apart is_x is_y.
+          heap (parent child) y (sym (at_set_other list place (parent child) v apart) ∙ is_y) child x positive refl
+            (sym (at_set_other list place child v other) ∙ is_x),
+        λ y positive is_y child x child_positive under is_x.
+          let is_y0 : HasAt list (parent place) y =
+            sym (at_set_other list place (parent place) v (λ e. omega only (e, positive))) ∙ is_y in
+          let is_x0 : HasAt list child x =
+            sym (at_set_other list place child v (λ e. omega only (e, under, child_positive))) ∙ is_x in
+          at_most_trans order x z y (heap place z is_z child x child_positive under is_x0)
+            (heap (parent place) y is_y0 place z positive refl is_z))
+
+  pub take_around : (list : List A) (n place : ℕ)
+      → IsHeapAround cmp list place
+      → IsHeapAround cmp (take n list) place
+  take_around list n place heap =
+      let inside : (i : ℕ) (x : A) → HasAt (take n list) i x → HasAt list i x =
+        λ i _ found. sym (at_take list n i (omega only (at_bound (take n list) i found, length-take n list))) ∙ found in
+      (λ child x y positive other apart is_x is_y.
+          heap.0 child x y positive other apart (inside child x is_x) (inside _ y is_y),
+        λ y positive is_y child x child_positive under is_x.
+          heap.1 y positive (inside _ y is_y) child x child_positive under (inside child x is_x))
+
+  -- Past the end, no place is out of order.
+  pub around_past : (list : List A) (place : ℕ)
+      → length list ≤ place
+      → IsHeapAround cmp list place
+      → IsHeap cmp list
+  around_past list place past heap parent_place y is_y child x positive under is_x =
+      heap.0 child x y positive (λ e. omega only (e, at_bound list child is_x, past))
+        (λ e. omega only (e, under, at_bound list parent_place is_y, past)) is_x
+        (subst (λ it. HasAt list it y) (sym under) is_y)
+
+  pub small : (list : List A) → length list ≤ 1 → IsHeap cmp list
+  small list short _ _ _ child _ positive _ is_x = absurd (omega only (at_bound list child is_x, short, positive))
+
+  -- Taking out a place of a heap: the last one moves there, and only it may be out of order.
+  pub replaced : (list : List A) (place : ℕ)
+      → place < length list
+      → IsHeap cmp list
+      → IsHeapAround cmp (swapped_out place list) place
+  replaced list place inside heap =
+      let (e, is_e) = has_some list (length list - 1) (omega only inside) in
+      let same : (k : ℕ) → k < length list - 1
+            → get_elem? (swapped_out place list) k ≡ get_elem? (take (length list - 1) (set list place e)) k =
+        λ k below. at_swapped_out list place k e inside is_e below
+          ∙ sym (at_take (set list place e) (length list - 1) k below) in
+      let size = length_swapped_out list place e is_e in
+      let around = take_around (set list place e) (length list - 1) place (set_around list place e inside heap) in
+      let back : (i : ℕ) (x : A) → HasAt (swapped_out place list) i x
+            → HasAt (take (length list - 1) (set list place e)) i x =
+        λ i _ found. sym (same i (omega only (at_bound _ i found, size))) ∙ found in
+      (λ child x y positive other apart is_x is_y.
+          around.0 child x y positive other apart (back child x is_x) (back _ y is_y),
+        λ y positive is_y child x child_positive under is_x.
+          around.1 y positive (back _ y is_y) child x child_positive under (back child x is_x))
+
+  -- The greatest of a place and its two children.
+  pub largest_from : (list : List A) (place left right r : ℕ)
+      → left ≡ 2 * place + 1
+      → right ≡ left + 1
+      → ((x g : A) → HasAt list place x → HasAt list r g → IsAtMost cmp x g)
+      → (left < length list → (x g : A) → HasAt list left x → HasAt list r g → IsAtMost cmp x g)
+      → (right < length list → (x g : A) → HasAt list right x → HasAt list r g → IsAtMost cmp x g)
+      → (g : A) → HasAt list r g
+      → ChildrenAreAtMost cmp list place g × ((x : A) → HasAt list place x → IsAtMost cmp x g)
+  largest_from list place left right r is_left is_right above_place above_left above_right g is_g =
+      ( λ child x positive under is_x.
+          let inside = at_bound list child is_x in
+          let cases : (child ≡ left) ⊎ (child ≡ right) = omega only (positive, under, is_left, is_right) in
+          elim cases [
+            | inl e ↦ above_left (omega only (e, inside)) x g (subst (λ c. HasAt list c x) e is_x) is_g
+            | inr e ↦ above_right (omega only (e, inside)) x g (subst (λ c. HasAt list c x) e is_x) is_g
+          ]
+      , λ x is_x. above_place x g is_x is_g )
+
+  pub above_self : (list : List A) (a : ℕ) → (x g : A) → HasAt list a x → HasAt list a g → IsAtMost cmp x g
+  above_self list a x g is_x is_g =
+      subst (λ it. IsAtMost cmp x it) (some_eq (sym is_x ∙ is_g)) (at_most_itself order x)
+    where
+      some_eq : {u v : A} → some u ≡ some v → u ≡ v
+      some_eq {u = u} e = ap (λ o. elim o [ some it ↦ it | none ↦ u ]) e
+
+  pub above_trans : (list : List A) (r m a : ℕ) → m < length list
+      → ((x g : A) → HasAt list m x → HasAt list r g → IsAtMost cmp x g)
+      → ((x g : A) → HasAt list a x → HasAt list m g → IsAtMost cmp x g)
+      → (x g : A) → HasAt list a x → HasAt list r g → IsAtMost cmp x g
+  above_trans list r m a inside upper lower x g is_x is_g =
+      let (z, is_z) = has_some list m inside in
+      at_most_trans order x z g (lower x z is_x is_z) (upper z g is_z is_g)
+
+  -- From Rattle's `std/proofs/Collections/Heap.antt`, where they are not all public.
+  below_root : (list : List A) (top : A)
+      → IsHeap cmp list
+      → HasAt list 0 top
+      → (bound i : ℕ) (x : A) → i ≤ bound
+      → HasAt list i x
+      → IsAtMost cmp x top
+  below_root _ top _ is_top zero _ _ within found =
+      grind only (is_top, within, found, at_most_itself order top)
+  below_root list top heap is_top (suc bound) i x within found = elim (same_or_not i 0) [
+    | inl root ↦ grind only (is_top, root, found, at_most_itself order top)
+    | inr other ↦
+        let (y, is_y) = has_some list (parent i) (omega only (at_bound list i found)) in
+        at_most_trans order x y top (heap (parent i) y is_y i x (omega only other) refl found)
+          (below_root list top heap is_top bound (parent i) y (omega only within) is_y)
+  ]
+
+  pub root_is_greatest : (list : List A) (top : A)
+      → IsHeap cmp list
+      → HasAt list 0 top
+      → IsGreatest cmp list (some top)
+  root_is_greatest list _ heap is_top top x same member greater =
+      ∥∥₁_elim (get_or_of_mem list x member) (λ it. absurd it)
+        λ at.
+          below_root list top heap (is_top ∙ same) at.0 at.0 x omega
+            (get_elem?-eq-get_or list x at.1 ∙ ap some at.2) greater
+
+  pub appended : (list : List A) (x : A) → IsHeap cmp list → IsHeapBut cmp (list ++ [ x ]) (length list)
+  appended list new heap =
+      let size = length-append list [ new ] in
+      let childless : (y : A) → ChildrenAreAtMost cmp (list ++ [ new ]) (length list) y =
+        λ _ child _ positive below is_x.
+          absurd (omega only (at_bound _ child is_x, size, positive, below)) in
+      ((λ child x y positive other _ is_x is_y.
+            let inside : child < length list = omega only (at_bound _ child is_x, size, other) in
+            heap (parent child) y
+              (sym (at_front list [ new ] (parent child) (omega only inside)) ∙ is_y) child x
+              positive refl (sym (at_front list [ new ] child inside) ∙ is_x),
+          λ y _ _. childless y),
+        λ y _. childless y)

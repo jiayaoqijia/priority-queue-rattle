@@ -1,0 +1,76 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The pairs in the order of the heap: what each place holds, and what a swap of two places or a write does.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.priority_queue.specs use Inverse, Placed, view
+from native.List use get_elem?, length, set, take
+from std.List use List, Mem, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Each place of the heap names a pair.
+abbrev pub Below : {I P : Type 0} → List (I × P) → List ℕ → Type 0
+Below pairs heap = (k j : ℕ) → get_elem? heap k ≡ some j → j < length pairs
+
+pub below_of_placed : {I P : Type 0} (pairs : List (I × P)) (heap qp : List ℕ) → Placed pairs heap qp → Below pairs heap
+below_of_placed pairs heap qp placed k j at =
+    omega only (at_bound qp j (placed.1.1 k j at), placed.0, placed.1.0)
+
+pub some_inj : {A : Type 0} {x y : A} → some x ≡ some y → x ≡ y
+some_inj {x = x} e = ap (λ o. elim o [ some it ↦ it | none ↦ x ]) e
+
+pub none_some : {A : Type 0} {x : A} → none ≡ some x → ⊥
+none_some e = subst (λ o. elim o [ some _ ↦ ⊥ | none ↦ Unit {0} ]) e tt
+
+mod _ {I P : Type 0} (pairs : List (I × P)) where
+  pub view_cons : (j : ℕ) (rest : List ℕ) (x : I × P)
+      → get_elem? pairs j ≡ some x
+      → view pairs (j ∷ rest) ≡ x ∷ view pairs rest
+  view_cons j rest x found = ap (λ o. elim o [ some it ↦ it ∷ view pairs rest | none ↦ view pairs rest ]) found
+
+  pub view_at : (heap : List ℕ) → Below pairs heap → (k j : ℕ) → get_elem? heap k ≡ some j
+      → get_elem? (view pairs heap) k ≡ get_elem? pairs j
+  view_at [] _ k j at = absurd (none_some at)
+  view_at (h ∷ rest) below zero j at =
+      let (x, is_x) = has_some pairs h (below 0 h refl) in
+      ap (λ it. get_elem? it 0) (view_cons h rest x is_x) ∙ sym is_x ∙ ap (get_elem? pairs) (some_inj at)
+  view_at (h ∷ rest) below (suc k) j at =
+      let (x, is_x) = has_some pairs h (below 0 h refl) in
+      ap (λ it. get_elem? it (suc k)) (view_cons h rest x is_x)
+        ∙ view_at rest (λ i. below (suc i)) k j at
+
+  pub view_length : (heap : List ℕ) → Below pairs heap → length (view pairs heap) ≡ length heap
+  view_length [] _ = refl
+  view_length (h ∷ rest) below =
+      let (x, is_x) = has_some pairs h (below 0 h refl) in
+      ap length (view_cons h rest x is_x) ∙ ap suc (view_length rest (λ i. below (suc i)))
+
+  pub view_set : (heap : List ℕ) → Below pairs heap → (k j : ℕ) (z : I × P)
+      → get_elem? pairs j ≡ some z
+      → view pairs (set heap k j) ≡ set (view pairs heap) k z
+  view_set [] _ _ _ _ _ = refl
+  view_set (h ∷ rest) below zero j z is_z =
+      let (x, is_x) = has_some pairs h (below 0 h refl) in
+      view_cons j rest z is_z ∙ ap (λ it. set it 0 z) (sym (view_cons h rest x is_x))
+  view_set (h ∷ rest) below (suc k) j z is_z =
+      let (x, is_x) = has_some pairs h (below 0 h refl) in
+      view_cons h (set rest k j) x is_x
+        ∙ ap (λ it. x ∷ it) (view_set rest (λ i. below (suc i)) k j z is_z)
+        ∙ ap (λ it. set it (suc k) z) (sym (view_cons h rest x is_x))
+
+pub take_set_at : {A : Type 0} (l : List A) (k : ℕ) (v : A) → take k (set l k v) ≡ take k l
+take_set_at [] _ _ = refl
+take_set_at (_ ∷ _) zero _ = refl
+take_set_at (x ∷ xs) (suc k) v = ap (λ it. x ∷ it) (take_set_at xs k v)
+
+mod _ {I P : Type 0} (pairs : List (I × P)) where
+  pub view_take : (heap : List ℕ) → Below pairs heap → (k : ℕ) → view pairs (take k heap) ≡ take k (view pairs heap)
+  view_take _ _ zero = refl
+  view_take [] _ (suc _) = refl
+  view_take (h ∷ rest) below (suc k) =
+      let (x, is_x) = has_some pairs h (below 0 h refl) in
+      view_cons pairs h (take k rest) x is_x
+        ∙ ap (λ it. x ∷ it) (view_take rest (λ i. below (suc i)) k)
+        ∙ ap (take (suc k)) (sym (view_cons pairs h rest x is_x))

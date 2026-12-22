@@ -1,0 +1,296 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the heap sees when a pair gets a new priority, or a pair comes in at the end of the map; and how what holds of
+-- the heap holds of the map.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_end, at_front, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering
+from Rattle.indexmap.specs use find, inserted, inserted_at, is_some, item_at, keys, place, value_of, with_value
+from Rattle.indexmap.specs.Lemmas use placed
+from Rattle.priority_queue.crate.proofs.Places use some_ne
+from Rattle.priority_queue.crate.proofs.Removing use ext_at
+from Rattle.priority_queue.crate.proofs.Views use Below, below_of_placed, none_some, some_inj, view_at, view_length
+from Rattle.priority_queue.specs use Heaped, Inverse, Placed, by_priority, view
+from Rattle.std.specs.Collections.BinaryHeap use IsGreatest, IsHeap, IsHeapAround, IsHeapBut
+from Rattle.priority_queue.crate.proofs.Heaps use appended, set_around
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-mem, get_or_of_mem, length, length-append, length-map, lengths, set
+from std.Bool use Bool, false, true
+from std.List use List, Mem, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ∥∥₁_elim, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub mem_of_at : {A : Type 0} (l : List A) (k : ℕ) (x : A) → get_elem? l k ≡ some x → Mem x l
+mem_of_at l k x at =
+    let inside = at_bound l k at in
+    subst (λ y. Mem y l) (some_inj (sym (get_elem?-eq-get_or l x inside) ∙ at)) (get_or-mem l x {n = k} inside)
+
+pub empty_of_length : {A : Type 0} (l : List A) → length l ≡ 0 → l ≡ []
+empty_of_length [] _ = refl
+empty_of_length (_ ∷ _) e = absurd (omega only e)
+
+mod _ {K V : Type 0} where
+  pub at_with_value : (i : ℕ) (value : V) (pairs : List (K × V)) (pair : K × V) → get_elem? pairs i ≡ some pair
+      → get_elem? (with_value i value pairs) i ≡ some (pair.0, value)
+  at_with_value _ _ [] _ there = absurd (none_some there)
+  at_with_value zero value (_ ∷ _) _ there = ap (λ (it : K × V). some (it.0, value)) (some_inj there)
+  at_with_value (suc i) value (_ ∷ rest) pair there = at_with_value i value rest pair there
+
+  pub beside_value : (i j : ℕ) (value : V) (pairs : List (K × V)) → j ≢ i
+      → get_elem? (with_value i value pairs) j ≡ get_elem? pairs j
+  beside_value _ _ _ [] _ = refl
+  beside_value zero zero _ (_ ∷ _) apart = absurd (apart refl)
+  beside_value zero (suc _) _ (_ ∷ _) _ = refl
+  beside_value (suc _) zero _ (_ ∷ _) _ = refl
+  beside_value (suc i) (suc j) value (_ ∷ rest) apart = beside_value i j value rest (λ same. apart (ap suc same))
+
+  pub length_with_value : (i : ℕ) (value : V) (pairs : List (K × V)) → length (with_value i value pairs) ≡ length pairs
+  length_with_value _ _ [] = refl
+  length_with_value zero _ (_ ∷ _) = refl
+  length_with_value (suc i) value (_ ∷ rest) = ap suc (length_with_value i value rest)
+
+  -- A test that finds a key has an index in the map.
+  pub found_is_some : (test : K → Bool) (pairs : List (K × V))
+      → is_some (place test (keys pairs)) ≡ is_some (find test pairs)
+  found_is_some test pairs = go (place test (keys pairs)) refl
+    where
+      go : (o : Option ℕ) → place test (keys pairs) ≡ o → is_some (place test (keys pairs)) ≡ is_some (find test pairs)
+      go none e = ap is_some e ∙ ap (λ o. is_some (item_at o pairs)) (sym e)
+      go (some i) e =
+          let there = placed test (keys pairs) i e in
+          let inside : i < length pairs =
+            omega only (at_bound (keys pairs) i there.1, length-map pairs (λ (it : K × V). it.0)) in
+          let (p, is_p) = has_some pairs i inside in
+          ap is_some e ∙ sym (ap is_some is_p) ∙ ap (λ o. is_some (item_at o pairs)) (sym e)
+
+  pub found_inside : (test : K → Bool) (pairs : List (K × V)) (i : ℕ) → place test (keys pairs) ≡ some i
+      → i < length pairs
+  found_inside test pairs i e =
+      let there = placed test (keys pairs) i e in
+      omega only (at_bound (keys pairs) i there.1, length-map pairs (λ (it : K × V). it.0))
+
+mod _ {I P : Type 0} where
+  pub placed_same_length : (pairs pairs2 : List (I × P)) (heap qp : List ℕ) → Placed pairs heap qp
+      → length pairs2 ≡ length pairs → Placed pairs2 heap qp
+  placed_same_length pairs pairs2 heap qp placed e = (placed.0 ∙ sym e, placed.1)
+
+  -- The pair at one index of the map changes: the heap sees it change at its place.
+  pub view_changed : (pairs pairs2 : List (I × P)) (heap qp : List ℕ) (index position : ℕ) (v : I × P)
+      → Placed pairs heap qp
+      → length pairs2 ≡ length pairs
+      → get_elem? heap position ≡ some index
+      → get_elem? pairs2 index ≡ some v
+      → ((j : ℕ) → j ≢ index → get_elem? pairs2 j ≡ get_elem? pairs j)
+      → view pairs2 heap ≡ set (view pairs heap) position v
+  view_changed pairs pairs2 heap qp index position v placed same at_index at_v others =
+      let below = below_of_placed pairs heap qp placed in
+      let below2 : Below pairs2 heap = λ k j at. omega only (below k j at, same) in
+      let size = view_length pairs heap below in
+      let size2 = view_length pairs2 heap below2 in
+      let pos_in : position < length heap = at_bound heap position at_index in
+      ext_at (view pairs2 heap) (set (view pairs heap) position v)
+        (size2 ∙ sym size ∙ grind (lengths))
+        λ k inside.
+          let (j, hj) = has_some heap k (omega only (inside, size2)) in
+          let left = view_at pairs2 heap below2 k j hj in
+          elim (same_or_not k position) [
+            | inl e ↦
+                let ji : j ≡ index = some_ne (sym (subst (λ p. get_elem? heap p ≡ some j) e hj) ∙ at_index) in
+                left ∙ ap (get_elem? pairs2) ji ∙ at_v
+                  ∙ sym (subst (λ p. get_elem? (set (view pairs heap) position v) p ≡ some v) (sym e)
+                      (at_set_same (view pairs heap) position v (omega only (pos_in, size))))
+            | inr ne ↦
+                let jn : j ≢ index = λ ji.
+                  ne (some_ne (sym (placed.1.1 k j hj) ∙ subst (λ i. get_elem? qp i ≡ some position) (sym ji)
+                    (placed.1.1 position index at_index))) in
+                left ∙ others j jn ∙ sym (view_at pairs heap below k j hj)
+                  ∙ sym (at_set_other (view pairs heap) position k v ne)
+          ]
+
+  -- A pair comes in at the end of the map, and its index at the end of the heap.
+  pub view_pushed : (pairs : List (I × P)) (heap qp : List ℕ) (x : I × P)
+      → Placed pairs heap qp
+      → view (pairs ++ [ x ]) (heap ++ [ length pairs ]) ≡ view pairs heap ++ [ x ]
+  view_pushed pairs heap qp x placed =
+      let hl = placed.0 in
+      let below = below_of_placed pairs heap qp placed in
+      let size = view_length pairs heap below in
+      let below2 : Below (pairs ++ [ x ]) (heap ++ [ length pairs ]) = λ k j at.
+        let k_in : k < length heap + 1 = omega only (at_bound (heap ++ [ length pairs ]) k at, length-append heap [ length pairs ]) in
+        elim (same_or_not k (length heap)) [
+          | inl e ↦
+              let jn : j ≡ length pairs =
+                some_ne (sym at ∙ subst (λ p. get_elem? (heap ++ [ length pairs ]) p ≡ some (length pairs)) (sym e)
+                  (at_end heap (length pairs))) in
+              omega only (jn, length-append pairs [ x ])
+          | inr ne ↦
+              let inner : get_elem? heap k ≡ some j = sym (at_front heap [ length pairs ] k (omega only (ne, k_in))) ∙ at in
+              omega only (below k j inner, length-append pairs [ x ])
+        ] in
+      let size2 = view_length (pairs ++ [ x ]) (heap ++ [ length pairs ]) below2 in
+      ext_at (view (pairs ++ [ x ]) (heap ++ [ length pairs ])) (view pairs heap ++ [ x ])
+        (size2 ∙ length-append heap [ length pairs ] ∙ sym (ap (λ n. n + 1) size) ∙ sym (length-append (view pairs heap) [ x ]))
+        λ k inside.
+          let k_in : k < length heap + 1 = omega only (inside, size2, length-append heap [ length pairs ]) in
+          elim (same_or_not k (length heap)) [
+            | inl e ↦
+                let hk : get_elem? (heap ++ [ length pairs ]) k ≡ some (length pairs) =
+                  subst (λ p. get_elem? (heap ++ [ length pairs ]) p ≡ some (length pairs)) (sym e)
+                    (at_end heap (length pairs)) in
+                view_at (pairs ++ [ x ]) (heap ++ [ length pairs ]) below2 k (length pairs) hk ∙ at_end pairs x
+                  ∙ sym (subst (λ p. get_elem? (view pairs heap ++ [ x ]) p ≡ some x) (sym (e ∙ sym size))
+                      (at_end (view pairs heap) x))
+            | inr ne ↦
+                let k_lt : k < length heap = omega only (ne, k_in) in
+                let (j, hj) = has_some heap k k_lt in
+                let hk = at_front heap [ length pairs ] k k_lt ∙ hj in
+                view_at (pairs ++ [ x ]) (heap ++ [ length pairs ]) below2 k j hk
+                  ∙ at_front pairs [ x ] j (below k j hj)
+                  ∙ sym (view_at pairs heap below k j hj)
+                  ∙ sym (at_front (view pairs heap) [ x ] k (omega only (k_lt, size)))
+          ]
+
+  pub placed_pushed : (pairs : List (I × P)) (heap qp : List ℕ) (x : I × P)
+      → Placed pairs heap qp
+      → Placed (pairs ++ [ x ]) (heap ++ [ length pairs ]) (qp ++ [ length pairs ])
+  placed_pushed pairs heap qp x placed =
+      let hl = placed.0 in
+      let ql = placed.1.0 in
+      let n = length pairs in
+      let la = length-append heap [ n ] in
+      let lq = length-append qp [ n ] in
+      let at_last_heap : get_elem? (heap ++ [ n ]) n ≡ some n = ap (λ p. get_elem? (heap ++ [ n ]) p) (sym hl) ∙ at_end heap n in
+      let at_last_qp : get_elem? (qp ++ [ n ]) n ≡ some n = ap (λ p. get_elem? (qp ++ [ n ]) p) (sym (ql ∙ hl)) ∙ at_end qp n in
+      ( la ∙ ap (λ m. m + 1) hl ∙ sym (length-append pairs [ x ])
+      , ( lq ∙ ap (λ m. m + 1) ql ∙ sym la
+      , λ k j at.
+          let k_in : k < n + 1 = omega only (at_bound (heap ++ [ n ]) k at, la, hl) in
+          elim (same_or_not k n) [
+            | inl e ↦
+                let jn : j ≡ n = some_ne (sym at ∙ subst (λ p. get_elem? (heap ++ [ n ]) p ≡ some n) (sym e) at_last_heap) in
+                subst (λ p. get_elem? (qp ++ [ n ]) p ≡ some k) (sym jn) (at_last_qp ∙ ap some (sym e))
+            | inr ne ↦
+                let inner : get_elem? heap k ≡ some j = sym (at_front heap [ n ] k (omega only (ne, k_in, hl))) ∙ at in
+                let back = placed.1.1 k j inner in
+                at_front qp [ n ] j (at_bound qp j back) ∙ back
+          ]
+      , λ j k at.
+          let j_in : j < n + 1 = omega only (at_bound (qp ++ [ n ]) j at, lq, ql, hl) in
+          elim (same_or_not j n) [
+            | inl e ↦
+                let kn : k ≡ n = some_ne (sym at ∙ subst (λ p. get_elem? (qp ++ [ n ]) p ≡ some n) (sym e) at_last_qp) in
+                subst (λ p. get_elem? (heap ++ [ n ]) p ≡ some j) (sym kn) (at_last_heap ∙ ap some (sym e))
+            | inr ne ↦
+                let inner : get_elem? qp j ≡ some k = sym (at_front qp [ n ] j (omega only (ne, j_in, ql, hl))) ∙ at in
+                let back = placed.1.2 j k inner in
+                at_front heap [ n ] k (at_bound heap k back) ∙ back
+          ] ) )
+
+  -- What holds of all pairs of the heap holds of all pairs of the map.
+  pub greatest_of_view : (cmp : I × P → I × P → Ordering) (pairs : List (I × P)) (heap qp : List ℕ) (r : Option (I × P))
+      → Placed pairs heap qp
+      → IsGreatest cmp (view pairs heap) r
+      → IsGreatest cmp pairs r
+  greatest_of_view cmp pairs heap qp r placed greatest top x same member greater =
+      ∥∥₁_elim (get_or_of_mem pairs x member) (λ it. absurd it)
+        λ at.
+          let at_x : get_elem? pairs at.0 ≡ some x = get_elem?-eq-get_or pairs x at.1 ∙ ap some at.2 in
+          let (k, qk) = has_some qp at.0 (omega only (at.1, placed.0, placed.1.0)) in
+          let hk = placed.1.2 at.0 k qk in
+          let below = below_of_placed pairs heap qp placed in
+          let vk = view_at pairs heap below k at.0 hk ∙ at_x in
+          greatest top x same (mem_of_at (view pairs heap) k x vk) greater
+
+  pub mem_of_view : (pairs : List (I × P)) (heap qp : List ℕ) (k : ℕ) (x : I × P)
+      → Placed pairs heap qp
+      → get_elem? (view pairs heap) k ≡ some x
+      → Mem x pairs
+  mem_of_view pairs heap qp k x placed at =
+      let below = below_of_placed pairs heap qp placed in
+      let size = view_length pairs heap below in
+      let (j, hj) = has_some heap k (omega only (at_bound (view pairs heap) k at, size)) in
+      mem_of_at pairs j x (sym (view_at pairs heap below k j hj) ∙ at)
+
+mod _ {K V : Type 0} (eq : K → K → Bool) (key : K) (value : V) (pairs : List (K × V)) where
+  -- An item that is in already keeps its index, and gets the new priority.
+  pub known_key : (p : V) → value_of (find (eq key) pairs) ≡ some p
+      → (i : ℕ) × (inserted_at eq key pairs ≡ i) × (inserted eq key value pairs ≡ with_value i value pairs)
+        × (i < length pairs)
+  known_key p found = go (place (eq key) (keys pairs)) refl
+    where
+      go : (o : Option ℕ) → place (eq key) (keys pairs) ≡ o
+          → (i : ℕ) × (inserted_at eq key pairs ≡ i) × (inserted eq key value pairs ≡ with_value i value pairs)
+            × (i < length pairs)
+      go none e = absurd (none_some (sym (ap (λ o. value_of (item_at o pairs)) e) ∙ found))
+      go (some i) e =
+          ( i
+          , ap (λ o. elim o [ some j ↦ j | none ↦ length pairs ]) e
+          , ap (λ o. elim o [ some j ↦ with_value j value pairs | none ↦ pairs ++ [ (key, value) ] ]) e
+          , found_inside (eq key) pairs i e )
+
+  -- A new item goes to the end.
+  pub new_key : value_of (find (eq key) pairs) ≡ none
+      → (inserted_at eq key pairs ≡ length pairs) × (inserted eq key value pairs ≡ pairs ++ [ (key, value) ])
+  new_key missing = go (place (eq key) (keys pairs)) refl
+    where
+      go : (o : Option ℕ) → place (eq key) (keys pairs) ≡ o
+          → (inserted_at eq key pairs ≡ length pairs) × (inserted eq key value pairs ≡ pairs ++ [ (key, value) ])
+      go none e =
+          ( ap (λ o. elim o [ some j ↦ j | none ↦ length pairs ]) e
+          , ap (λ o. elim o [ some j ↦ with_value j value pairs | none ↦ pairs ++ [ (key, value) ] ]) e )
+      go (some i) e =
+          let (q, is_q) = has_some pairs i (found_inside (eq key) pairs i e) in
+          absurd (none_some (sym missing ∙ ap (λ o. value_of (item_at o pairs)) e ∙ ap value_of is_q))
+
+mod _ {I P : Type 0} (cmp : P → P → Ordering) (order : IsTotalOrder (by_priority {I = I} cmp)) where
+  -- A new pair at the end of the map and of the heap.
+  pub pushed : (pairs : List (I × P)) (heap qp : List ℕ) (x : I × P) (map1 : List (I × P)) (heap1 qp1 : List ℕ)
+      (index : ℕ)
+      → Placed pairs heap qp → IsHeap (by_priority cmp) (view pairs heap)
+      → map1 ≡ pairs ++ [ x ] → heap1 ≡ heap ++ [ index ] → qp1 ≡ qp ++ [ index ] → index ≡ length pairs
+      → Placed map1 heap1 qp1 × IsHeapBut (by_priority cmp) (view map1 heap1) index
+  pushed pairs heap qp x map1 heap1 qp1 index placed heap_ok em eh eq ei =
+      let below = below_of_placed pairs heap qp placed in
+      let eh2 : heap1 ≡ heap ++ [ length pairs ] = eh ∙ ap (λ i. heap ++ [ i ]) ei in
+      let eq2 : qp1 ≡ qp ++ [ length pairs ] = eq ∙ ap (λ i. qp ++ [ i ]) ei in
+      let e1 : view map1 heap1 ≡ view pairs heap ++ [ x ] =
+        ap (λ m. view m heap1) em ∙ ap (λ h. view (pairs ++ [ x ]) h) eh2 ∙ view_pushed pairs heap qp x placed in
+      let size : length (view pairs heap) ≡ index = view_length pairs heap below ∙ placed.0 ∙ sym ei in
+      let pl : Placed map1 heap1 qp1 =
+        subst (λ m. Placed m heap1 qp1) (sym em)
+          (subst (λ h. Placed (pairs ++ [ x ]) h qp1) (sym eh2)
+            (subst (λ q. Placed (pairs ++ [ x ]) (heap ++ [ length pairs ]) q) (sym eq2)
+              (placed_pushed pairs heap qp x placed))) in
+      ( pl
+      , subst (λ l. IsHeapBut (by_priority cmp) l index) (sym e1)
+          (subst (λ i. IsHeapBut (by_priority cmp) (view pairs heap ++ [ x ]) i) size
+            (appended order (view pairs heap) x heap_ok)) )
+
+  -- A pair of the map gets a new priority.
+  pub changed : (pairs : List (I × P)) (heap qp : List ℕ) (map1 : List (I × P)) (i position : ℕ) (value : P)
+      → Placed pairs heap qp → IsHeap (by_priority cmp) (view pairs heap)
+      → map1 ≡ with_value i value pairs
+      → get_elem? qp i ≡ some position
+      → Placed map1 heap qp × (position < length heap) × IsHeapAround (by_priority cmp) (view map1 heap) position
+  changed pairs heap qp map1 i position value placed heap_ok em at_q =
+      let hp = placed.1.2 i position at_q in
+      let below = below_of_placed pairs heap qp placed in
+      let (pair, is_pair) = has_some pairs i (below position i hp) in
+      let len1 : length map1 ≡ length pairs = ap length em ∙ length_with_value i value pairs in
+      let v : I × P = (pair.0, value) in
+      let at_v : get_elem? map1 i ≡ some v = ap (λ m. get_elem? m i) em ∙ at_with_value i value pairs pair is_pair in
+      let others = λ (j : ℕ) (jn : j ≢ i). ap (λ m. get_elem? m j) em ∙ beside_value i j value pairs jn in
+      let pos_in = at_bound heap position hp in
+      let e1 = view_changed pairs map1 heap qp i position v placed len1 hp at_v others in
+      ( placed_same_length pairs map1 heap qp placed len1
+      , pos_in
+      , subst (λ l. IsHeapAround (by_priority cmp) l position) (sym e1)
+          (set_around order (view pairs heap) position v (omega only (pos_in, view_length pairs heap below)) heap_ok) )
+
+pub heaped_by : {I P : Type 0} (cmp : P → P → Ordering) (m m2 : List (I × P)) (h h2 q q2 : List ℕ)
+    → m ≡ m2 → h ≡ h2 → q ≡ q2 → Heaped cmp m2 h2 q2 → Heaped cmp m h q
+heaped_by cmp m m2 h h2 q q2 em eh eq x =
+    subst (λ a. Heaped cmp a h q) (sym em) (subst (λ b. Heaped cmp m2 b q) (sym eh) (subst (λ c. Heaped cmp m2 h2 c) (sym eq) x))

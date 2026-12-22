@@ -1,0 +1,254 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `heap.rt`: comparing two places, swapping them, and moving a pair up or down.
+from RattleGenerated.Prelude use ThisTarget
+mod Sifting {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.priority_queue.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some
+from Rattle.indexmap.contracts use map-IndexMap-kept_invariants-Hidden, map-IndexMap-read-Hidden
+from Rattle.indexmap.specs use seen
+from Rattle.priority_queue.crate.proofs.Places use inverse_swap, some_ne
+from Rattle.priority_queue.crate.proofs.Views use below_of_placed, view_length, none_some, some_inj, view_at
+from Rattle.priority_queue.crate.proofs.Steps use by_priority_total, less_of_is_less, not_less_of_is_less, view_swap
+from Rattle.priority_queue.crate.proofs.Heaps use above_self, above_trans, largest_from, lowered, raised_around, settled, small
+from Rattle.std.specs.Collections.BinaryHeap use IsHeapAround, IsHeapBut, parent
+from Rattle.priority_queue.specs use Inverse, IsOrdered, Largest, by_priority, is_less, view
+from native.List use get_elem?, length, lengths, set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub heap-is_less_at-returns
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-is_less_at-returns-goal
+heap-is_less_at-returns g known x y at_a at_b =
+    let below = known.requires.placed.1 in
+    let ha = subst (λ l. get_elem? l known.args.a ≡ some known.element-value.value) known.deref.ensures.value
+        known.element-value.is in
+    let x_is = sym (view_at known.args.map.now known.args.heap.now below known.args.a known.element-value.value ha) ∙ at_a in
+    elim known.match-get_index.branch [
+      | inl way ↦
+          let sx = sym (ap seen way.in-Some.is) ∙ known.get_index.ensures.value ∙ x_is in
+          let hb = subst (λ l. get_elem? l known.args.b ≡ some way.element-value-2.value) way.deref-in-Some.ensures.value
+              way.element-value-2.is in
+          let y_is =
+            sym (view_at known.args.map.now known.args.heap.now below known.args.b way.element-value-2.value hb) ∙ at_b in
+          elim way.match-get_index-in-Some.branch [
+            | inl way2 ↦
+                let sy = sym (ap seen way2.in-Some-get_index.is) ∙ way.get_index-in-Some.ensures.value ∙ y_is in
+                let px = ap (λ p. p.1) (some_inj sx) in
+                let py = ap (λ p. p.1) (some_inj sy) in
+                way.value-is ∙ way2.value-is ∙ way2.is_less.ensures.value
+                  ∙ ap (λ p. is_less g.P-Ord.cmp p way2.in-Some-get_index.field-0.1.now) px
+                  ∙ ap (λ p. is_less g.P-Ord.cmp x.1 p) py
+            | inr way2 ↦
+                absurd (none_some (sym (ap seen way2.in-None.is) ∙ way.get_index-in-Some.ensures.value ∙ y_is))
+          ]
+      | inr way ↦ absurd (none_some (sym (ap seen way.in-None-get_index.is) ∙ known.get_index.ensures.value ∙ x_is))
+    ]
+
+pub heap-swap-swap-allowed : needs.heap-swap-swap-allowed-goal
+heap-swap-swap-allowed known outside =
+    let hx = subst (λ l. get_elem? l known.args.a ≡ some known.element-value.value) known.deref-x.ensures.value
+        known.element-value.is in
+    let hy = subst (λ l. get_elem? l known.args.b ≡ some known.element-value-2.value) known.deref-y.ensures.value
+        known.element-value-2.is in
+    let qx = at_bound known.args.qp.old known.element-value.value (known.requires.inverse.1 known.args.a known.element-value.value hx) in
+    let qy = at_bound known.args.qp.old known.element-value-2.value (known.requires.inverse.1 known.args.b known.element-value-2.value hy) in
+    absurd (elim outside [
+      | inl it ↦ omega only (it, qx, ap length known.deref_mut.ensures.before)
+      | inr it ↦ omega only (it, qy, ap length known.deref_mut.ensures.before)
+    ])
+
+pub heap-swap-returns : needs.heap-swap-returns-goal
+heap-swap-returns known =
+    let inverse = known.requires.inverse in
+    let hx = subst (λ l. get_elem? l known.args.a ≡ some known.element-value.value) known.deref-x.ensures.value
+        known.element-value.is in
+    let hy = subst (λ l. get_elem? l known.args.b ≡ some known.element-value-2.value) known.deref-y.ensures.value
+        known.element-value-2.is in
+    let qx = inverse.1 known.args.a known.element-value.value hx in
+    let qy = inverse.1 known.args.b known.element-value-2.value hy in
+    let s1 = known.swap.ensures.value in
+    let s2 = known.swap-2.ensures.value in
+    let q1 = subst (λ l. get_elem? l known.element-value.value ≡ some s1.0) known.deref_mut.ensures.before s1.2 in
+    let q2 = subst (λ l. get_elem? l known.element-value-2.value ≡ some s1.1) known.deref_mut.ensures.before s1.3 in
+    let h1 = subst (λ l. get_elem? l known.args.a ≡ some s2.0) known.deref_mut-2.ensures.before s2.2 in
+    let h2 = subst (λ l. get_elem? l known.args.b ≡ some s2.1) known.deref_mut-2.ensures.before s2.3 in
+    let e1 : s1.0 ≡ known.args.a = some_ne (sym q1 ∙ qx) in
+    let e2 : s1.1 ≡ known.args.b = some_ne (sym q2 ∙ qy) in
+    let e3 : s2.0 ≡ known.element-value.value = some_ne (sym h1 ∙ hx) in
+    let e4 : s2.1 ≡ known.element-value-2.value = some_ne (sym h2 ∙ hy) in
+    let heap_new : known.args.heap.new ≡ set (set known.args.heap.old known.args.a known.element-value-2.value)
+          known.args.b known.element-value.value =
+      sym known.deref_mut-2.ensures.after ∙ s2.4
+        ∙ rw (known.deref_mut-2.ensures.before, e3, e4) refl in
+    let qp_new : known.args.qp.new ≡ set (set known.args.qp.old known.element-value.value known.args.b)
+          known.element-value-2.value known.args.a =
+      sym known.deref_mut.ensures.after ∙ s1.4
+        ∙ rw (known.deref_mut.ensures.before, e1, e2) refl in
+    rw (heap_new, qp_new)
+      (inverse_swap known.args.heap.old known.args.qp.old known.args.a known.args.b known.element-value.value
+        known.element-value-2.value inverse known.requires.fits.0 known.requires.fits.1 hx hy)
+
+pub heap-bubble_up-is_less_at-requires-clause-placed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-bubble_up-is_less_at-requires-clause-placed-goal
+heap-bubble_up-is_less_at-requires-clause-placed g known =
+    let inv = known.loop-position.invariant in
+    (inv.0.0, below_of_placed known.args.map.now known.loop-position.heap known.loop-position.qp inv.0)
+
+pub heap-bubble_up-loop-position-preserved
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-bubble_up-loop-position-preserved-goal
+heap-bubble_up-loop-position-preserved g known =
+    let inv = known.loop-position.invariant in
+    let pairs = known.args.map.now in
+    let h0 = known.loop-position.heap in
+    let pos = known.loop-position.position in
+    let par = known.parent.result in
+    let below = below_of_placed pairs h0 known.loop-position.qp inv.0 in
+    let sw = known.swap.ensures.swaps in
+    let (px, is_px) = has_some pairs sw.0 (below pos sw.0 sw.2) in
+    let (py, is_py) = has_some pairs sw.1 (below par sw.1 sw.3) in
+    let vx = view_at pairs h0 below pos sw.0 sw.2 ∙ is_px in
+    let vy = view_at pairs h0 below par sw.1 sw.3 ∙ is_py in
+    let less = less_of_is_less g.P-Ord.cmp py.1 px.1
+      (sym (known.is_less_at.ensures.value py px vy vx) ∙ known.if-not-is_less_at.is) in
+    let new_view = ap (view pairs) sw.4 ∙ view_swap pairs h0 below pos par sw.0 sw.1 px py is_px is_py
+      (below par sw.1 sw.3) in
+    let order = by_priority_total g.P-Ord.cmp g.P-Ord.total in
+    let but = raised_around order (view pairs h0) pos par py px (known.loop-position-test.is, known.parent.is) vx vy
+      less inv.2 in
+    let moved : IsHeapBut (by_priority g.P-Ord.cmp) (view pairs known.borrow-swap-2.new) par =
+      subst (λ l. IsHeapBut (by_priority g.P-Ord.cmp) l par) (sym new_view) but in
+    ( (ap length sw.4 ∙ grind (lengths, inv.0.0), known.swap.ensures.value)
+    , grind (known.parent.is, known.loop-position-test.is, inv.1, ap length sw.4, lengths)
+    , moved.0
+    , λ _. moved )
+
+pub heap-largest_of-returns-clause-largest
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-largest_of-returns-clause-largest-goal
+heap-largest_of-returns-clause-largest g known =
+    let pairs = known.args.map.now in
+    let heap = known.args.heap.now in
+    let list = view pairs heap in
+    let order = by_priority_total g.P-Ord.cmp g.P-Ord.total in
+    let size : length list ≡ known.len-len.result =
+      view_length pairs heap known.requires.placed.1 ∙ sym known.len-len.ensures.value in
+    let place = known.args.place in
+    let left = known.left.result in
+    let mine = λ (r : ℕ) (e : known.if-left-len.value ≡ r)
+          (core : Largest g.P-Ord.cmp pairs heap place r). subst (Largest g.P-Ord.cmp pairs heap place) (sym e) core in
+    elim known.if-left-len.branch [
+      | inl way ↦
+          let m = way.greater_of-greater.result in
+          let m_in : m < length list = elim way.greater_of-greater.ensures.which [
+            | inl e ↦ omega only (e, size, known.requires.fits, known.len-len.ensures.value)
+            | inr e ↦ omega only (e, size, way.if-left-len.is)
+          ] in
+          elim way.if-right-len.branch [
+            | inl w2 ↦
+                let r = w2.greater_of.result in
+                mine r (way.value-is ∙ w2.value-is)
+                  (largest_from order list place left way.right.result r known.left.is way.right.is
+                    (above_trans order list r m place m_in w2.greater_of.ensures.above_a
+                      way.greater_of-greater.ensures.above_a)
+                    (λ _. above_trans order list r m left m_in w2.greater_of.ensures.above_a
+                      way.greater_of-greater.ensures.above_b)
+                    (λ _. w2.greater_of.ensures.above_b))
+            | inr w2 ↦
+                mine m (way.value-is ∙ w2.value-is)
+                  (largest_from order list place left way.right.result m known.left.is way.right.is
+                    way.greater_of-greater.ensures.above_a
+                    (λ _. way.greater_of-greater.ensures.above_b)
+                    (λ outside. absurd (omega only (outside, size, w2.if-right-len.is))))
+          ]
+      | inr way ↦
+          mine place way.value-is
+            (largest_from order list place left (left + 1) place known.left.is refl
+              (above_self order list place)
+              (λ outside. absurd (omega only (outside, size, way.if-left-len.is)))
+              (λ outside. absurd (omega only (outside, size, way.if-left-len.is))))
+    ]
+
+pub heap-heapify-returns-then-len-le1-clause-ordered
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-heapify-returns-then-len-le1-clause-ordered-goal
+heap-heapify-returns-then-len-le1-clause-ordered g known =
+    let pairs = known.args.map.now in
+    let order = by_priority_total g.P-Ord.cmp g.P-Ord.total in
+    let below = below_of_placed pairs known.args.heap.old known.args.qp.old known.requires.placed in
+    let short : length (view pairs known.args.heap.old) ≤ 1 =
+      omega only (view_length pairs known.args.heap.old below, known.len.ensures.value, known.if-len-le1.is) in
+    subst (λ h. IsOrdered g.P-Ord.cmp pairs h) (sym known.end-heap) (small order (view pairs known.args.heap.old) short)
+
+pub heap-heapify-largest_of-largest-requires-clause-placed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-heapify-largest_of-largest-requires-clause-placed-goal
+heap-heapify-largest_of-largest-requires-clause-placed g known =
+    (known.requires.placed.0, below_of_placed known.args.map.now known.args.heap.old known.args.qp.old known.requires.placed)
+
+pub heap-heapify-largest_of-largest-2-requires-clause-placed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-heapify-largest_of-largest-2-requires-clause-placed-goal
+heap-heapify-largest_of-largest-2-requires-clause-placed g known =
+    let inv = known.loop-largest.invariant in
+    let sw = known.swap.ensures.swaps in
+    let size = ap length sw.4 ∙ grind (lengths, inv.0.0) in
+    (size, below_of_placed known.args.map.now known.borrow-swap-2.new known.borrow-swap.new (size, known.swap.ensures.value))
+
+pub heap-heapify-loop-largest-preserved
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-heapify-loop-largest-preserved-goal
+heap-heapify-loop-largest-preserved g known =
+    let inv = known.loop-largest.invariant in
+    let pairs = known.args.map.now in
+    let h0 = known.loop-largest.heap in
+    let pos = known.loop-largest.position in
+    let down = known.loop-largest.largest in
+    let below = below_of_placed pairs h0 known.loop-largest.qp inv.0 in
+    let sw = known.swap.ensures.swaps in
+    let (px, is_px) = has_some pairs sw.0 (below pos sw.0 sw.2) in
+    let (py, is_py) = has_some pairs sw.1 (below down sw.1 sw.3) in
+    let vx = view_at pairs h0 below pos sw.0 sw.2 ∙ is_px in
+    let vy = view_at pairs h0 below down sw.1 sw.3 ∙ is_py in
+    let new_view = ap (view pairs) sw.4 ∙ view_swap pairs h0 below pos down sw.0 sw.1 px py is_px is_py
+      (below down sw.1 sw.3) in
+    let order = by_priority_total g.P-Ord.cmp g.P-Ord.total in
+    let size = ap length sw.4 ∙ grind (lengths, inv.0.0) in
+    let vsize = view_length pairs h0 below in
+    let child : (0 < down) × (parent down ≡ pos) = elim inv.5 [
+      | inl e ↦ absurd (known.loop-largest-test.is e)
+      | inr w ↦ w
+    ] in
+    let best = inv.6 py vy in
+    let around = lowered order (view pairs h0) pos down px py child vy best.0 inv.3 in
+    let at_down : get_elem? (view pairs known.borrow-swap-2.new) down ≡ some px =
+      ap (λ l. get_elem? l down) new_view
+        ∙ at_set_same (set (view pairs h0) pos py) down px (grind (lengths, vsize, inv.2)) in
+    let at_up : get_elem? (view pairs known.borrow-swap-2.new) pos ≡ some py =
+      ap (λ l. get_elem? l pos) new_view
+        ∙ at_set_other (set (view pairs h0) pos py) down pos px (λ e. known.loop-largest-test.is (sym e))
+        ∙ at_set_same (view pairs h0) pos py (omega only (vsize, inv.1)) in
+    ( (size, known.swap.ensures.value)
+    , omega only (inv.2, size, inv.0.0)
+    , known.largest_of-largest-2.ensures.fits
+    , subst (λ l. IsHeapAround (by_priority g.P-Ord.cmp) l down) (sym new_view) around
+    , λ x y _ is_x is_y.
+        let ex : px ≡ x = some_inj (sym at_down ∙ is_x) in
+        let ey : py ≡ y = some_inj (sym (subst (λ p. get_elem? (view pairs known.borrow-swap-2.new) p ≡ some py) (sym child.1) at_up) ∙ is_y) in
+        rw (← ex, ← ey) (best.1 px vx)
+    , known.largest_of-largest-2.ensures.which
+    , known.largest_of-largest-2.ensures.largest )

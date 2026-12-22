@@ -1,0 +1,107 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a priority queue holds, and what each function does to it.
+--
+-- A contract sees a queue as the list of its items with their priorities, in the order of its map: an item that comes
+-- in goes to the end, and one that goes out leaves its place to the last. Under it is a heap of the places of the
+-- map, and for each place of the map, its place in the heap.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Less, Ordering
+from Rattle.std.specs.Collections.BinaryHeap use ChildrenAreAtMost, IsGreatest, IsHeap, IsHeapAround, IsHeapBut, parent
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, Mem, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub from Rattle.indexmap.specs use
+    Apart, against, change, find, find_full, keys, place, seen, seen_full, swapped_out, value_of, values,
+    with_value, inserted, inserted_at
+pub from Rattle.indexmap.specs use is_some, is_none
+pub use Rattle.std.specs.Collections.BinaryHeap as binary_heap
+pub use Rattle.core.specs.Traits.Cmp as cmp
+
+abbrev pub is_less : {P : Type 0} (cmp : P → P → Ordering) → P → P → Bool
+is_less cmp x y = elim (cmp x y) [ Less ↦ true | _ ↦ false ]
+
+mod _ {I P : Type 0} where
+  -- Two pairs compare by their priorities.
+  abbrev pub by_priority : (cmp : P → P → Ordering) → I × P → I × P → Ordering
+  by_priority cmp x y = cmp x.1 y.1
+
+  -- The pairs in the order of the heap, which holds their places.
+  abbrev pub view : List (I × P) → List ℕ → List (I × P)
+  view _ [] = []
+  view pairs (j ∷ rest) = elim (get_elem? pairs j) [ some x ↦ x ∷ view pairs rest | none ↦ view pairs rest ]
+
+  -- What `pop` takes out: a pair whose priority is the greatest, which leaves its place to the last.
+  abbrev pub Pops : (cmp : P → P → Ordering) (old : List (I × P)) → Option (I × P) → (new : List (I × P)) → Type 0
+  Pops _ old none new = (old ≡ []) × (new ≡ [])
+  Pops cmp old (some x) new =
+      IsGreatest (by_priority cmp) old (some x) × ((i : ℕ) × (get_elem? old i ≡ some x) × (new ≡ swapped_out i old))
+
+  -- What `peek` shows: a pair whose priority is the greatest, or nothing if the queue is empty.
+  abbrev pub Peeks : (cmp : P → P → Ordering) (pairs : List (I × P)) → Option (I × P) → Type 0
+  Peeks _ pairs none = pairs ≡ []
+  Peeks cmp pairs (some x) = Mem x pairs × IsGreatest (by_priority cmp) pairs (some x)
+
+  abbrev pub priority_of : Option (I × P) → Option P
+  priority_of none = none
+  priority_of (some x) = some x.1
+
+-- The two lists of places say the same: the heap gives the place in the map, and `qp` the place in the heap.
+abbrev pub Inverse : (heap qp : List ℕ) → Type 0
+Inverse heap qp =
+    (length qp ≡ length heap)
+    × ((k j : ℕ) → get_elem? heap k ≡ some j → get_elem? qp j ≡ some k)
+    × ((j k : ℕ) → get_elem? qp j ≡ some k → get_elem? heap k ≡ some j)
+
+-- What a queue keeps true: a place of the heap for each pair, and no pair above one of greater priority.
+abbrev pub Heaped : {I P : Type 0} (cmp : P → P → Ordering) (pairs : List (I × P)) (heap qp : List ℕ) → Type 0
+Heaped cmp pairs heap qp =
+    (length heap ≡ length pairs) × Inverse heap qp × IsHeap (by_priority cmp) (view pairs heap)
+
+-- ---- Only private functions name these
+
+-- Each pair has a place in the heap, and each place of the heap a pair.
+abbrev pub Placed : {I P : Type 0} (pairs : List (I × P)) (heap qp : List ℕ) → Type 0
+Placed pairs heap qp = (length heap ≡ length pairs) × Inverse heap qp
+
+mod _ {I P : Type 0} (cmp : P → P → Ordering) (pairs : List (I × P)) (heap : List ℕ) where
+  -- A heap, but for the pair at `place`, which may be greater than its parent or less than its children.
+  abbrev pub Around : (place : ℕ) → Type 0
+  Around place = IsHeapAround (by_priority cmp) (view pairs heap) place
+
+  abbrev pub But : (place : ℕ) → Type 0
+  But place = IsHeapBut (by_priority cmp) (view pairs heap) place
+
+  -- The pair at `place` is not greater than its parent.
+  abbrev pub Under : (place : ℕ) → Type 0
+  Under place =
+      (x y : I × P)
+      → 0 < place
+      → get_elem? (view pairs heap) place ≡ some x
+      → get_elem? (view pairs heap) (parent place) ≡ some y
+      → IsAtMost (by_priority cmp) x y
+
+  -- The pair at `place` is the greatest of it and its children.
+  abbrev pub Largest : (place largest : ℕ) → Type 0
+  Largest place largest =
+      (g : I × P)
+      → get_elem? (view pairs heap) largest ≡ some g
+      → ChildrenAreAtMost (by_priority cmp) (view pairs heap) place g
+        × ((x : I × P) → get_elem? (view pairs heap) place ≡ some x → IsAtMost (by_priority cmp) x g)
+
+  -- The pair at `place` is not greater than that at `top`.
+  abbrev pub Above : (top place : ℕ) → Type 0
+  Above top place =
+      (x g : I × P)
+      → get_elem? (view pairs heap) place ≡ some x
+      → get_elem? (view pairs heap) top ≡ some g
+      → IsAtMost (by_priority cmp) x g
+
+  abbrev pub IsOrdered : Type 0
+  IsOrdered = IsHeap (by_priority cmp) (view pairs heap)

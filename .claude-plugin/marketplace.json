@@ -1,0 +1,15 @@
+{
+  "name": "priority-queue-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use priority-queue-rattle, a proved priority queue for Rattle whose items can change their priority: pop and peek give a pair with the greatest priority, and every call does what its contract says to the list of pairs.",
+  "plugins": [
+    {
+      "name": "priority-queue-rattle",
+      "source": "./",
+      "description": "Use priority-queue-rattle, a proved priority queue for Rattle whose items can change their priority: pop and peek give a pair with the greatest priority, and every call does what its contract says to the list of pairs."
+    }
+  ]
+}

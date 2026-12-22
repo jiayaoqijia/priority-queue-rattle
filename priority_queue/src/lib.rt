@@ -1,0 +1,310 @@
+// Copyright 2026 The priority-queue-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A priority queue whose items can change their priority, with the interface of the Rust crate `priority-queue`.
+//!
+//! A contract sees the list of the items with their priorities, in the order of the map that holds them.
+//! `specs/Lib.antt` says what each function does to that list.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from native.List use get_elem? };
+
+mod heap;
+
+use core::cmp::Ordering;
+use heap::{bubble_up, heapify, is_less, remove_at};
+use indexmap::iter::Iter;
+use indexmap::{IndexMap, SteadyHasher};
+use std::collections::{HashKey, HashQuery};
+use std::hash::{FoldState, Hash};
+use std::marker::Model;
+use std::vec::Vec;
+
+/// A queue of items, each with a priority. The item with the greatest priority comes out first, and the priority of an
+/// item can change while it is in the queue. No two items are equal.
+///
+/// A contract sees the list of the pairs of an item and its priority, in the order of the map. A new item goes to the
+/// end, and an item that goes leaves its place to the last one.
+#[keyed_by(Hash, SteadyHasher, Ord)]
+#[derive(Drop)]
+pub struct PriorityQueue<I: Hash, P: Ord, S: SteadyHasher = FoldState> {
+    map: IndexMap<I, P, S>,
+    heap: Vec<usize>,
+    qp: Vec<usize>,
+
+    ghost heaped: { specs.Heaped P-Ord.cmp map heap qp },
+}
+
+impl<I: Hash, P: Ord, S: SteadyHasher> Model for PriorityQueue<I, P, S> {
+    ghost Value = { List (I × P) };
+    ghost PriorityQueue = { λ map heap qp. map };
+}
+
+impl<I: Hash, P: Ord> PriorityQueue<I, P> {
+    pub fn new() -> PriorityQueue<I, P>
+        ensures { result ≡ [] }
+    {
+        PriorityQueue::with_capacity(0)
+    }
+
+    /// It has room for this many items.
+    pub fn with_capacity(capacity: usize) -> PriorityQueue<I, P>
+        ensures { result ≡ [] }
+    {
+        PriorityQueue::with_capacity_and_hasher(capacity, FoldState)
+    }
+}
+
+impl<I: Hash, P: Ord, S: SteadyHasher> PriorityQueue<I, P, S> {
+    pub fn with_hasher(hasher: S) -> PriorityQueue<I, P, S>
+        ensures { result ≡ [] }
+    {
+        PriorityQueue::with_capacity_and_hasher(0, hasher)
+    }
+
+    pub fn with_capacity_and_hasher(capacity: usize, hasher: S) -> PriorityQueue<I, P, S>
+        ensures { result ≡ [] }
+    {
+        PriorityQueue {
+            map: IndexMap::with_capacity_and_hasher(capacity, hasher),
+            heap: Vec::with_capacity(capacity),
+            qp: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// It does nothing, and says what holds of every queue: no two items are equal.
+    #[inline(always)]
+    pub fn laws(&self)
+        ensures { specs.Apart I-PartialEq.eq (specs.keys self.now) }
+    {
+        self.map.laws();
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ specs.is_none (get_elem? self.now 0) }
+    {
+        self.map.len() == 0
+    }
+
+    /// The items and their priorities, in the order of the map, which is not that of the priorities.
+    pub fn iter(&self) -> Iter<'_, I, P>
+        ensures { result ≡ self.now }
+    {
+        self.map.iter()
+    }
+
+    /// The item with the greatest priority, and its priority, or nothing if the queue is empty.
+    pub fn peek(&self) -> Option<(&I, &P)>
+        ensures { specs.Peeks P-Ord.cmp self.now (specs.seen result) }
+    {
+        if self.heap.len() == 0 {
+            None
+        } else {
+            self.map.get_index(self.heap[0])
+        }
+    }
+
+    /// Takes out the item with the greatest priority, and gives it with its priority. The last item of the map takes
+    /// its place there.
+    pub fn pop(&mut self) -> Option<(I, P)>
+        ensures { specs.Pops P-Ord.cmp self.old result self.new }
+    {
+        let size = self.heap.len();
+        if size == 0 {
+            None
+        } else {
+            let pair = remove_at(&mut self.map, &mut self.heap, &mut self.qp, 0);
+            if size > 1 {
+                heapify(&self.map, &mut self.heap, &mut self.qp, 0);
+            }
+            Some(pair)
+        }
+    }
+
+    /// Puts the item in with this priority. If an equal item is in already, it keeps its place and gets the new
+    /// priority, the queue keeps the old item, and this gives the old priority.
+    pub fn push(&mut self, item: I, priority: P) -> Option<P>
+    where
+        I: Drop,
+        ensures { result ≡ specs.value_of (specs.find (I-PartialEq.eq item) self.old) }
+        ensures after { self.new ≡ specs.inserted I-PartialEq.eq item priority self.old }
+    {
+        let (index, old) = self.map.insert_full(item, priority);
+        match old {
+            Some(p) => {
+                let position = self.qp[index];
+                let up = bubble_up(&self.map, &mut self.heap, &mut self.qp, position);
+                heapify(&self.map, &mut self.heap, &mut self.qp, up);
+                Some(p)
+            }
+            None => {
+                self.qp.push(index);
+                self.heap.push(index);
+                bubble_up(&self.map, &mut self.heap, &mut self.qp, index);
+                None
+            }
+        }
+    }
+
+    /// As `push`, but an item that is in already gets the new priority only if it is greater. If it is not, nothing
+    /// changes, and this gives the new priority back.
+    pub fn push_increase(&mut self, item: I, priority: P) -> Option<P>
+    where
+        I: Drop + Eq,
+        P: Drop,
+        ensures {
+            elim (specs.priority_of (specs.find (I-PartialEq.eq item) self.old)) [
+              | Some old ↦
+                  cond (specs.is_less P-Ord.cmp old priority)
+                    ((result ≡ Some old) × (self.new ≡ specs.inserted I-PartialEq.eq item priority self.old))
+                    ((result ≡ Some priority) × (self.new ≡ self.old))
+              | None ↦ (result ≡ None) × (self.new ≡ specs.inserted I-PartialEq.eq item priority self.old)
+            ]
+        }
+    {
+        let raise = match self.map.get(&item) {
+            Some(old) => is_less(old, &priority),
+            None => true,
+        };
+        if raise {
+            self.push(item, priority)
+        } else {
+            Some(priority)
+        }
+    }
+
+    /// As `push`, but an item that is in already gets the new priority only if it is less. If it is not, nothing
+    /// changes, and this gives the new priority back.
+    pub fn push_decrease(&mut self, item: I, priority: P) -> Option<P>
+    where
+        I: Drop + Eq,
+        P: Drop,
+        ensures {
+            elim (specs.priority_of (specs.find (I-PartialEq.eq item) self.old)) [
+              | Some old ↦
+                  cond (specs.is_less P-Ord.cmp priority old)
+                    ((result ≡ Some old) × (self.new ≡ specs.inserted I-PartialEq.eq item priority self.old))
+                    ((result ≡ Some priority) × (self.new ≡ self.old))
+              | None ↦ (result ≡ None) × (self.new ≡ specs.inserted I-PartialEq.eq item priority self.old)
+            ]
+        }
+    {
+        let lower = match self.map.get(&item) {
+            Some(old) => is_less(&priority, old),
+            None => true,
+        };
+        if lower {
+            self.push(item, priority)
+        } else {
+            Some(priority)
+        }
+    }
+
+    /// Gives the item this priority, and gives the old one, if the item is in the queue. If it isn't, nothing changes.
+    pub fn change_priority<Q: HashQuery>(&mut self, item: Q, priority: P) -> Option<P>
+    where
+        I: HashKey<Q>,
+        P: Drop,
+        ensures {
+            result ≡ specs.priority_of (specs.find (specs.against Q-PartialEq.eq I-Borrow.borrowed item) self.old)
+        }
+        ensures after {
+            self.new
+            ≡ specs.change
+              (specs.place (specs.against Q-PartialEq.eq I-Borrow.borrowed item) (specs.keys self.old))
+              (λ i pairs. specs.with_value i priority pairs)
+              self.old
+        }
+    {
+        match self.map.get_full_mut(item) {
+            Some((index, _, p)) => {
+                let old = core::mem::replace(p, priority);
+                let position = self.qp[index];
+                let up = bubble_up(&self.map, &mut self.heap, &mut self.qp, position);
+                heapify(&self.map, &mut self.heap, &mut self.qp, up);
+                Some(old)
+            }
+            None => None,
+        }
+    }
+
+    /// The priority of the item, if it is in the queue.
+    pub fn get_priority<Q: HashQuery>(&self, item: Q) -> Option<&P>
+    where
+        I: HashKey<Q>,
+        ensures {
+            elim result [ Some p ↦ Some p.now | None ↦ None ]
+            ≡ specs.priority_of (specs.find (specs.against Q-PartialEq.eq I-Borrow.borrowed item) self.now)
+        }
+    {
+        self.map.get(item)
+    }
+
+    /// The item that is equal, and its priority, if there is one.
+    pub fn get<Q: HashQuery>(&self, item: Q) -> Option<(&I, &P)>
+    where
+        I: HashKey<Q>,
+        ensures {
+            specs.seen result ≡ specs.find (specs.against Q-PartialEq.eq I-Borrow.borrowed item) self.now
+        }
+    {
+        self.map.get_key_value(item)
+    }
+
+    pub fn contains<Q: HashQuery>(&self, item: Q) -> bool
+    where
+        I: HashKey<Q>,
+        ensures {
+            result ≡ specs.is_some (specs.find (specs.against Q-PartialEq.eq I-Borrow.borrowed item) self.now)
+        }
+    {
+        self.map.contains_key(item)
+    }
+
+    /// Takes the item out, if it is in the queue, and gives it with its priority. The last item of the map takes its
+    /// place there.
+    pub fn remove<Q: HashQuery>(&mut self, item: Q) -> Option<(I, P)>
+    where
+        I: HashKey<Q>,
+        ensures { result ≡ specs.find (specs.against Q-PartialEq.eq I-Borrow.borrowed item) self.old }
+        ensures after {
+            self.new
+            ≡ specs.change
+              (specs.place (specs.against Q-PartialEq.eq I-Borrow.borrowed item) (specs.keys self.old))
+              specs.swapped_out
+              self.old
+        }
+    {
+        match self.map.get_index_of(item) {
+            Some(index) => {
+                let position = self.qp[index];
+                let pair = remove_at(&mut self.map, &mut self.heap, &mut self.qp, position);
+                if position < self.heap.len() {
+                    let up = bubble_up(&self.map, &mut self.heap, &mut self.qp, position);
+                    heapify(&self.map, &mut self.heap, &mut self.qp, up);
+                }
+                Some(pair)
+            }
+            None => None,
+        }
+    }
+
+    pub fn clear(&mut self)
+    where
+        I: Drop,
+        P: Drop,
+        ensures { self.new ≡ [] }
+    {
+        self.map.clear();
+        self.heap.clear();
+        self.qp.clear();
+    }
+}

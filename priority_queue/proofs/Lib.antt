@@ -1,0 +1,17 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Heaps
+pub mod Views
+pub mod Places
+pub mod Steps
+pub mod Removing
+pub mod Taking
+pub mod Changes
+pub mod Queue
+pub mod Sifting
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

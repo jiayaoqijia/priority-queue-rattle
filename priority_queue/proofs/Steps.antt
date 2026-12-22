@@ -1,0 +1,58 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Comparing by priority, and what a swap of two places of the heap does to the pairs in the order of the heap.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsTotalOrder, Less, Ordering
+from Rattle.priority_queue.crate.proofs.Views use Below, view_set
+from Rattle.priority_queue.specs use by_priority, is_less, view
+from native.List use get_elem?, length, set
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub true_false : true ≡ false → ⊥
+true_false e = subst (λ b. elim b [ true ↦ Unit {0} | false ↦ ⊥ ]) e tt
+
+less_of : (o : Ordering) → elim o [ Less ↦ true | _ ↦ false ] ≡ true → o ≡ Less
+less_of Less _ = refl
+less_of Equal e = absurd (true_false (sym e))
+less_of Greater e = absurd (true_false (sym e))
+
+not_less_of : (o : Ordering) → elim o [ Less ↦ true | _ ↦ false ] ≡ false → o ≢ Less
+not_less_of Less e _ = true_false e
+not_less_of Equal _ e = subst (λ x. elim x [ Equal ↦ Unit {0} | _ ↦ ⊥ ]) e tt
+not_less_of Greater _ e = subst (λ x. elim x [ Greater ↦ Unit {0} | _ ↦ ⊥ ]) e tt
+
+mod _ {P : Type 0} (cmp : P → P → Ordering) where
+  pub less_of_is_less : (a b : P) → is_less cmp a b ≡ true → cmp a b ≡ Less
+  less_of_is_less a b e = less_of (cmp a b) e
+
+  pub not_less_of_is_less : (a b : P) → is_less cmp a b ≡ false → cmp a b ≢ Less
+  not_less_of_is_less a b e = not_less_of (cmp a b) e
+
+  pub by_priority_total : {I : Type 0} → IsTotalOrder cmp → IsTotalOrder (by_priority {I = I} cmp)
+  by_priority_total order = record {
+    antisymm = λ x y. order.antisymm x.1 y.1;
+    trans = λ x y z. order.trans x.1 y.1 z.1;
+    congr = λ x y z. order.congr x.1 y.1 z.1;
+  }
+
+mod _ {I P : Type 0} (pairs : List (I × P)) where
+  pub below_set : (heap : List ℕ) (a y : ℕ) → Below pairs heap → y < length pairs → Below pairs (set heap a y)
+  below_set heap a y below inside k j at = elim (at_set heap a k y at) [
+    | inl here ↦ subst (λ it. it < length pairs) (sym here.1) inside
+    | inr other ↦ below k j other.1
+  ]
+
+  pub view_swap : (heap : List ℕ) → Below pairs heap → (a b x y : ℕ) (px py : I × P)
+      → get_elem? pairs x ≡ some px
+      → get_elem? pairs y ≡ some py
+      → y < length pairs
+      → view pairs (set (set heap a y) b x) ≡ set (set (view pairs heap) a py) b px
+  view_swap heap below a b x y px py is_px is_py y_in =
+      view_set pairs (set heap a y) (below_set heap a y below y_in) b x px is_px
+        ∙ ap (λ l. set l b px) (view_set pairs heap below a y py is_py)

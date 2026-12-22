@@ -1,0 +1,539 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `lib.rt` that the tactic leaves: what the queue's functions keep and give.
+from RattleGenerated.Prelude use ThisTarget
+mod Queue {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.priority_queue.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.indexmap.contracts use map-IndexMap-kept_invariants-Hidden, map-IndexMap-read-Hidden
+from Rattle.indexmap.specs use find, seen, value_of, with_value
+from Rattle.priority_queue.crate.proofs.Changes use
+    changed, empty_of_length, found_inside, found_is_some, greatest_of_view, heaped_by, known_key, mem_of_view, new_key,
+    pushed
+from Rattle.priority_queue.crate.proofs.Heaps use around_past, length_swapped_out, replaced, root_is_greatest
+from Rattle.priority_queue.crate.proofs.Steps use by_priority_total
+from Rattle.priority_queue.crate.proofs.Views use below_of_placed, view_at, view_length
+from Rattle.priority_queue.specs use Heaped, Peeks, Placed, Pops, by_priority, swapped_out, view
+from Rattle.std.specs.Collections.BinaryHeap use IsHeap, IsHeapAround
+from native.List use get_elem?, length, length-append, lengths
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-PriorityQueue-I-P-S-contains-returns
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-contains-returns-goal
+impl-PriorityQueue-I-P-S-contains-returns g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    rw known.fields_of-self.is (known.contains_key.ensures.value ∙ found_is_some _ pairs)
+
+pub impl-PriorityQueue-I-P-S-peek-returns
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-peek-returns-goal
+impl-PriorityQueue-I-P-S-peek-returns g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    subst (λ s. Peeks cmp s (seen known.if-len-eq0.value)) (sym known.fields_of-self.is)
+      (elim known.if-len-eq0.branch [
+        | inl way ↦
+            subst (λ o. Peeks cmp pairs (seen o)) (sym way.value-is)
+              (empty_of_length pairs (sym inv.0 ∙ sym known.len.ensures.value ∙ way.if-len-eq0.is))
+        | inr way ↦
+            let j = way.element-value.value in
+            let hj : get_elem? heap 0 ≡ some j =
+              sym (ap (λ l. get_elem? l 0) way.deref.ensures.value) ∙ way.element-value.is in
+            let (p, is_p) = has_some pairs j (below 0 j hj) in
+            let v0 = view_at pairs heap below 0 j hj ∙ is_p in
+            let seen_is : seen known.if-len-eq0.value ≡ some p =
+              ap seen way.value-is ∙ way.get_index.ensures.value ∙ is_p in
+            subst (λ o. Peeks cmp pairs o) (sym seen_is)
+              ( mem_of_view pairs heap qp 0 p placed v0
+              , greatest_of_view (by_priority cmp) pairs heap qp (some p) placed
+                  (root_is_greatest order (view pairs heap) p inv.2 v0) )
+      ])
+
+pub impl-PriorityQueue-I-P-S-pop-heapify-requires-clause-fits
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-pop-heapify-requires-clause-fits-goal
+impl-PriorityQueue-I-P-S-pop-heapify-requires-clause-fits g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let rp = known.remove_at-pair.ensures in
+    let n = length pairs in
+    let size_n : known.len-size.result ≡ n = known.len-size.ensures.value ∙ inv.0 in
+    let (e, is_e) = has_some pairs (n - 1) (omega only (size_n, known.if-size-gt1.is)) in
+    let len1 = rp.placed.0 ∙ ap length rp.taken.3 ∙ length_swapped_out pairs rp.taken.0 e is_e in
+    omega only (len1, size_n, known.if-size-gt1.is)
+
+pub impl-PriorityQueue-I-P-S-pop-heapify-requires-clause-around
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-pop-heapify-requires-clause-around-goal
+impl-PriorityQueue-I-P-S-pop-heapify-requires-clause-around g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let rp = known.remove_at-pair.ensures in
+    let n = length pairs in
+    let size_n : known.len-size.result ≡ n = known.len-size.ensures.value ∙ inv.0 in
+    subst (λ l. IsHeapAround (by_priority cmp) l 0) (sym rp.view)
+      (replaced order (view pairs heap) 0
+        (omega only (view_length pairs heap below, inv.0, size_n, known.if-size-gt1.is)) inv.2)
+
+pub impl-PriorityQueue-I-P-S-pop-returns
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-pop-returns-goal
+impl-PriorityQueue-I-P-S-pop-returns g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    subst (λ s. Pops cmp s known.if-size-eq0.value known.args.self.new) (sym known.fields_of-self.is)
+      (subst (λ s. Pops cmp pairs known.if-size-eq0.value s) (sym known.end-self)
+        (elim known.if-size-eq0.branch [
+          | inl way ↦
+              let empty = empty_of_length pairs (sym inv.0 ∙ sym known.len-size.ensures.value ∙ way.if-size-eq0.is) in
+              subst (λ o. Pops cmp pairs o known.if-size-eq0.self-map) (sym way.value-is)
+                (empty, way.self-map-is ∙ empty)
+          | inr way ↦
+              let rp = way.remove_at-pair.ensures in
+              let x = way.remove_at-pair.result in
+              let v0 = view_at pairs heap below 0 rp.taken.0 rp.taken.1 ∙ rp.taken.2 in
+              subst (λ o. Pops cmp pairs o known.if-size-eq0.self-map) (sym way.value-is)
+                ( greatest_of_view (by_priority cmp) pairs heap qp (some x) placed
+                    (root_is_greatest order (view pairs heap) x inv.2 v0)
+                , (rp.taken.0, rp.taken.2, way.self-map-is ∙ rp.taken.3) )
+        ]))
+
+pub impl-PriorityQueue-I-P-S-push-in_bounds-value
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-push-in_bounds-value-goal
+impl-PriorityQueue-I-P-S-push-in_bounds-value g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let ins = known.insert_full-index.ensures in
+    let item = known.args.item in
+    let priority = known.args.priority in
+    let found : value_of (find (g.I-PartialEq.eq item) pairs) ≡ some known.in-Some.field-0 = sym (ap (λ r. r.1) ins.value) ∙ known.in-Some.is in
+    let kk = known_key g.I-PartialEq.eq item priority pairs known.in-Some.field-0 found in
+    let index_is : known.insert_full-index.result.0 ≡ kk.0 = ap (λ r. r.0) ins.value ∙ kk.1 in
+    omega only (index_is, kk.3, ap length known.deref-position.ensures.value, inv.1.0, inv.0)
+
+pub impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-placed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-placed-goal
+impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-placed g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let ins = known.insert_full-index.ensures in
+    let item = known.args.item in
+    let priority = known.args.priority in
+    let found : value_of (find (g.I-PartialEq.eq item) pairs) ≡ some known.in-Some.field-0 = sym (ap (λ r. r.1) ins.value) ∙ known.in-Some.is in
+    let kk = known_key g.I-PartialEq.eq item priority pairs known.in-Some.field-0 found in
+    let index_is : known.insert_full-index.result.0 ≡ kk.0 = ap (λ r. r.0) ins.value ∙ kk.1 in
+    let at_q : get_elem? qp kk.0 ≡ some known.element-value.value =
+      sym (ap (λ l. get_elem? l kk.0) known.deref-position.ensures.value)
+        ∙ ap (λ i. get_elem? known.deref-position.result.now i) (sym index_is) ∙ known.element-value.is in
+    let ch = changed cmp order pairs heap qp known.borrow-insert_full.new kk.0 known.element-value.value priority placed
+      inv.2 (ins.after ∙ kk.2) at_q in
+    ch.0
+
+pub impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-fits
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-fits-goal
+impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-fits g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let ins = known.insert_full-index.ensures in
+    let item = known.args.item in
+    let priority = known.args.priority in
+    let found : value_of (find (g.I-PartialEq.eq item) pairs) ≡ some known.in-Some.field-0 = sym (ap (λ r. r.1) ins.value) ∙ known.in-Some.is in
+    let kk = known_key g.I-PartialEq.eq item priority pairs known.in-Some.field-0 found in
+    let index_is : known.insert_full-index.result.0 ≡ kk.0 = ap (λ r. r.0) ins.value ∙ kk.1 in
+    let at_q : get_elem? qp kk.0 ≡ some known.element-value.value =
+      sym (ap (λ l. get_elem? l kk.0) known.deref-position.ensures.value)
+        ∙ ap (λ i. get_elem? known.deref-position.result.now i) (sym index_is) ∙ known.element-value.is in
+    let ch = changed cmp order pairs heap qp known.borrow-insert_full.new kk.0 known.element-value.value priority placed
+      inv.2 (ins.after ∙ kk.2) at_q in
+    ch.1
+
+pub impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-around
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-around-goal
+impl-PriorityQueue-I-P-S-push-bubble_up-up-requires-clause-around g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let ins = known.insert_full-index.ensures in
+    let item = known.args.item in
+    let priority = known.args.priority in
+    let found : value_of (find (g.I-PartialEq.eq item) pairs) ≡ some known.in-Some.field-0 = sym (ap (λ r. r.1) ins.value) ∙ known.in-Some.is in
+    let kk = known_key g.I-PartialEq.eq item priority pairs known.in-Some.field-0 found in
+    let index_is : known.insert_full-index.result.0 ≡ kk.0 = ap (λ r. r.0) ins.value ∙ kk.1 in
+    let at_q : get_elem? qp kk.0 ≡ some known.element-value.value =
+      sym (ap (λ l. get_elem? l kk.0) known.deref-position.ensures.value)
+        ∙ ap (λ i. get_elem? known.deref-position.result.now i) (sym index_is) ∙ known.element-value.is in
+    let ch = changed cmp order pairs heap qp known.borrow-insert_full.new kk.0 known.element-value.value priority placed
+      inv.2 (ins.after ∙ kk.2) at_q in
+    ch.2
+
+pub impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-placed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-placed-goal
+impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-placed g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let ins = known.insert_full-index.ensures in
+    let item = known.args.item in
+    let priority = known.args.priority in
+    let missing : value_of (find (g.I-PartialEq.eq item) pairs) ≡ none = sym (ap (λ r. r.1) ins.value) ∙ known.in-None.is in
+    let nk = new_key g.I-PartialEq.eq item priority pairs missing in
+    let index_is : known.insert_full-index.result.0 ≡ length pairs = ap (λ r. r.0) ins.value ∙ nk.0 in
+    let pu = pushed cmp order pairs heap qp (item, priority) known.borrow-insert_full.new known.borrow-push-in-None.new
+      known.borrow-push.new known.insert_full-index.result.0 placed inv.2 (ins.after ∙ nk.1) known.push-in-None.ensures.value
+      known.push.ensures.value index_is in
+    pu.0
+
+pub impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-fits
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-fits-goal
+impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-fits g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let ins = known.insert_full-index.ensures in
+    let item = known.args.item in
+    let priority = known.args.priority in
+    let missing : value_of (find (g.I-PartialEq.eq item) pairs) ≡ none = sym (ap (λ r. r.1) ins.value) ∙ known.in-None.is in
+    let nk = new_key g.I-PartialEq.eq item priority pairs missing in
+    let index_is : known.insert_full-index.result.0 ≡ length pairs = ap (λ r. r.0) ins.value ∙ nk.0 in
+    let pu = pushed cmp order pairs heap qp (item, priority) known.borrow-insert_full.new known.borrow-push-in-None.new
+      known.borrow-push.new known.insert_full-index.result.0 placed inv.2 (ins.after ∙ nk.1) known.push-in-None.ensures.value
+      known.push.ensures.value index_is in
+    omega only (ap length known.push-in-None.ensures.value, length-append heap [ known.insert_full-index.result.0 ],
+      index_is, inv.0)
+
+pub impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-around
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-around-goal
+impl-PriorityQueue-I-P-S-push-bubble_up-requires-clause-around g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let ins = known.insert_full-index.ensures in
+    let item = known.args.item in
+    let priority = known.args.priority in
+    let missing : value_of (find (g.I-PartialEq.eq item) pairs) ≡ none = sym (ap (λ r. r.1) ins.value) ∙ known.in-None.is in
+    let nk = new_key g.I-PartialEq.eq item priority pairs missing in
+    let index_is : known.insert_full-index.result.0 ≡ length pairs = ap (λ r. r.0) ins.value ∙ nk.0 in
+    let pu = pushed cmp order pairs heap qp (item, priority) known.borrow-insert_full.new known.borrow-push-in-None.new
+      known.borrow-push.new known.insert_full-index.result.0 placed inv.2 (ins.after ∙ nk.1) known.push-in-None.ensures.value
+      known.push.ensures.value index_is in
+    pu.1.0
+
+pub impl-PriorityQueue-I-P-S-push-invariant_of-self
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-push-invariant_of-self-goal
+impl-PriorityQueue-I-P-S-push-invariant_of-self g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    record {
+      heaped = elim known.match-old.branch [
+        | inl way ↦
+            let h = way.heapify.ensures in
+            heaped_by cmp _ _ _ _ _ _ refl way.self-heap-is way.self-qp-is (h.placed.0, h.placed.1, h.ordered)
+        | inr way ↦
+        let ins = known.insert_full-index.ensures in
+        let item = known.args.item in
+        let priority = known.args.priority in
+        let missing : value_of (find (g.I-PartialEq.eq item) pairs) ≡ none = sym (ap (λ r. r.1) ins.value) ∙ way.in-None.is in
+        let nk = new_key g.I-PartialEq.eq item priority pairs missing in
+        let index_is : known.insert_full-index.result.0 ≡ length pairs = ap (λ r. r.0) ins.value ∙ nk.0 in
+        let pu = pushed cmp order pairs heap qp (item, priority) known.borrow-insert_full.new way.borrow-push-in-None.new
+          way.borrow-push.new known.insert_full-index.result.0 placed inv.2 (ins.after ∙ nk.1) way.push-in-None.ensures.value
+          way.push.ensures.value index_is in
+            let b = way.bubble_up.ensures in
+            heaped_by cmp _ _ _ _ _ _ refl way.self-heap-is way.self-qp-is (b.placed.0, b.placed.1, b.settled pu.1)
+      ];
+    }
+
+pub impl-PriorityQueue-I-P-S-change_priority-in_bounds-value
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-change_priority-in_bounds-value-goal
+impl-PriorityQueue-I-P-S-change_priority-in_bounds-value g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let gm = rw known.in-Some.is at known.get_full_mut.ensures.value in
+    let idx = known.in-Some.field-0.0 in
+    omega only (found_inside _ pairs idx gm.0, ap length known.deref-position.ensures.value, inv.1.0, inv.0)
+
+pub impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-placed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-placed-goal
+impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-placed g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let gm = rw known.in-Some.is at known.get_full_mut.ensures.value in
+    let idx = known.in-Some.field-0.0 in
+    let map1_is : known.borrow-get_full_mut.new ≡ with_value idx known.args.priority pairs =
+      gm.2 ∙ ap (λ v. with_value idx v pairs) known.replace-old.ensures.unnamed-2 in
+    let at_q : get_elem? qp idx ≡ some known.element-value.value =
+      sym (ap (λ l. get_elem? l idx) known.deref-position.ensures.value) ∙ known.element-value.is in
+    let ch = changed cmp order pairs heap qp known.borrow-get_full_mut.new idx known.element-value.value known.args.priority
+      placed inv.2 map1_is at_q in
+    ch.0
+
+pub impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-fits
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-fits-goal
+impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-fits g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let gm = rw known.in-Some.is at known.get_full_mut.ensures.value in
+    let idx = known.in-Some.field-0.0 in
+    let map1_is : known.borrow-get_full_mut.new ≡ with_value idx known.args.priority pairs =
+      gm.2 ∙ ap (λ v. with_value idx v pairs) known.replace-old.ensures.unnamed-2 in
+    let at_q : get_elem? qp idx ≡ some known.element-value.value =
+      sym (ap (λ l. get_elem? l idx) known.deref-position.ensures.value) ∙ known.element-value.is in
+    let ch = changed cmp order pairs heap qp known.borrow-get_full_mut.new idx known.element-value.value known.args.priority
+      placed inv.2 map1_is at_q in
+    ch.1
+
+pub impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-around
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-around-goal
+impl-PriorityQueue-I-P-S-change_priority-bubble_up-up-requires-clause-around g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let gm = rw known.in-Some.is at known.get_full_mut.ensures.value in
+    let idx = known.in-Some.field-0.0 in
+    let map1_is : known.borrow-get_full_mut.new ≡ with_value idx known.args.priority pairs =
+      gm.2 ∙ ap (λ v. with_value idx v pairs) known.replace-old.ensures.unnamed-2 in
+    let at_q : get_elem? qp idx ≡ some known.element-value.value =
+      sym (ap (λ l. get_elem? l idx) known.deref-position.ensures.value) ∙ known.element-value.is in
+    let ch = changed cmp order pairs heap qp known.borrow-get_full_mut.new idx known.element-value.value known.args.priority
+      placed inv.2 map1_is at_q in
+    ch.2
+
+pub impl-PriorityQueue-I-P-S-remove-in_bounds-value
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-remove-in_bounds-value-goal
+impl-PriorityQueue-I-P-S-remove-in_bounds-value g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let idx = known.in-Some.field-0 in
+    let found_e = sym known.get_index_of.ensures.value ∙ known.in-Some.is in
+    omega only (found_inside _ pairs idx found_e, ap length known.deref-position.ensures.value, inv.1.0, inv.0)
+
+pub impl-PriorityQueue-I-P-S-remove-remove_at-pair-requires-clause-fits
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-remove-remove_at-pair-requires-clause-fits-goal
+impl-PriorityQueue-I-P-S-remove-remove_at-pair-requires-clause-fits g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let idx = known.in-Some.field-0 in
+    let found_e = sym known.get_index_of.ensures.value ∙ known.in-Some.is in
+    let position = known.element-value.value in
+    let at_q : get_elem? qp idx ≡ some position =
+      sym (ap (λ l. get_elem? l idx) known.deref-position.ensures.value) ∙ known.element-value.is in
+    let pos_in : position < length heap = at_bound heap position (inv.1.2 idx position at_q) in
+    pos_in
+
+pub impl-PriorityQueue-I-P-S-remove-bubble_up-up-requires-clause-around
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-remove-bubble_up-up-requires-clause-around-goal
+impl-PriorityQueue-I-P-S-remove-bubble_up-up-requires-clause-around g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    let idx = known.in-Some.field-0 in
+    let found_e = sym known.get_index_of.ensures.value ∙ known.in-Some.is in
+    let position = known.element-value.value in
+    let at_q : get_elem? qp idx ≡ some position =
+      sym (ap (λ l. get_elem? l idx) known.deref-position.ensures.value) ∙ known.element-value.is in
+    let pos_in : position < length heap = at_bound heap position (inv.1.2 idx position at_q) in
+    let rp = known.remove_at-pair.ensures in
+    subst (λ l. IsHeapAround (by_priority cmp) l position) (sym rp.view)
+      (replaced order (view pairs heap) position (omega only (pos_in, view_length pairs heap below, inv.0)) inv.2)
+
+pub impl-PriorityQueue-I-P-S-remove-invariant_of-self
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.impl-PriorityQueue-I-P-S-remove-invariant_of-self-goal
+impl-PriorityQueue-I-P-S-remove-invariant_of-self g known =
+    let pairs = known.fields_of-self.map in
+    let heap = known.fields_of-self.heap in
+    let qp = known.fields_of-self.qp in
+    let inv = known.invariant_of-self.heaped in
+    let placed : Placed pairs heap qp = (inv.0, inv.1) in
+    let below = below_of_placed pairs heap qp placed in
+    let order = by_priority_total g.P-Ord.cmp {I = g.I.Value} g.P-Ord.total in
+    let cmp = g.P-Ord.cmp in
+    record {
+      heaped = elim known.match-get_index_of.branch [
+        | inl way ↦
+            let idx = way.in-Some.field-0 in
+            let position = way.element-value.value in
+            let at_q : get_elem? qp idx ≡ some position =
+              sym (ap (λ l. get_elem? l idx) way.deref-position.ensures.value) ∙ way.element-value.is in
+            let pos_in : position < length heap = at_bound heap position (inv.1.2 idx position at_q) in
+            let rp = way.remove_at-pair.ensures in
+            let map1 = way.borrow-remove_at.new in
+            let heap1 = way.borrow-remove_at-in-Some.new in
+            let qp1 = way.borrow-remove_at-in-Some-2.new in
+            heaped_by cmp _ _ _ _ _ _ way.self-map-is way.self-heap-is way.self-qp-is
+              (elim way.if-position-len.branch [
+                | inl w2 ↦
+                    let h = w2.heapify.ensures in
+                    heaped_by cmp _ _ _ _ _ _ refl w2.self-heap-is w2.self-qp-is (h.placed.0, h.placed.1, h.ordered)
+                | inr w2 ↦
+                    let below1 = below_of_placed map1 heap1 qp1 rp.placed in
+                    let short : length (swapped_out position (view pairs heap)) ≤ position =
+                      omega only (ap length (sym rp.view) ∙ view_length map1 heap1 below1, way.len.ensures.value,
+                        w2.if-position-len.is) in
+                    let ordered : IsHeap (by_priority cmp) (view map1 heap1) =
+                      subst (λ l. IsHeap (by_priority cmp) l) (sym rp.view)
+                        (around_past order (swapped_out position (view pairs heap)) position short
+                          (replaced order (view pairs heap) position
+                            (omega only (pos_in, view_length pairs heap below, inv.0)) inv.2)) in
+                    heaped_by cmp _ _ _ _ _ _ refl w2.self-heap-is w2.self-qp-is (rp.placed.0, rp.placed.1, ordered)
+              ])
+        | inr way ↦ heaped_by cmp _ _ _ _ _ _ way.self-map-is way.self-heap-is way.self-qp-is inv
+      ];
+    }

@@ -1,0 +1,205 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Taking a pair out. Its place in the heap has moved to the end and gone; then the last pair of the map moves to the
+-- place in the map of the one that goes, and the lists of places follow it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, at_take, has_some, same_or_not
+from Rattle.indexmap.specs use swapped_out
+from Rattle.priority_queue.crate.proofs.Heaps use at_swapped_out, length_swapped_out
+from Rattle.priority_queue.crate.proofs.Places use some_ne
+from Rattle.priority_queue.crate.proofs.Views use Below, below_of_placed, none_some, some_inj, view_at, view_length
+from Rattle.priority_queue.specs use Inverse, Placed, view
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-take, lengths, set, take
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  -- Two lists are equal if they are as long and agree at each place.
+  pub ext_at : (s t : List A) → length s ≡ length t → ((k : ℕ) → k < length s → get_elem? s k ≡ get_elem? t k) → s ≡ t
+  ext_at [] [] _ _ = refl
+  ext_at [] (_ ∷ _) e _ = absurd (omega only e)
+  ext_at (_ ∷ _) [] e _ = absurd (omega only e)
+  ext_at (x ∷ xs) (y ∷ ys) e same =
+      let head : x ≡ y = some_inj (same 0 omega) in
+      let rest : xs ≡ ys = ext_at xs ys (omega only e) (λ k below. same (suc k) (omega only below)) in
+      subst (λ it. (x ∷ xs) ≡ (it ∷ ys)) head (ap (λ it. x ∷ it) rest)
+
+  pub swap_remove_is : (list : List A) (index : ℕ) (x a : A)
+      → get_elem? list (length list - 1) ≡ some a
+      → take (length list - 1) (set list index (get_or list (length list - 1) x))
+        ≡ take (length list - 1) (set list index a)
+  swap_remove_is list index x a is_a =
+      let inside = at_bound list (length list - 1) is_a in
+      ap (λ v. take (length list - 1) (set list index v))
+        (some_inj (sym (get_elem?-eq-get_or list x inside) ∙ is_a))
+
+  at_take_set : (list : List A) (m i k : ℕ) (v : A) → k < m → i < length list
+      → (k ≡ i → get_elem? (take m (set list i v)) k ≡ some v)
+        × (k ≢ i → get_elem? (take m (set list i v)) k ≡ get_elem? list k)
+  at_take_set list m i k v below inside =
+      ( λ e. at_take (set list i v) m k below
+          ∙ subst (λ it. get_elem? (set list i v) it ≡ some v) (sym e) (at_set_same list i v inside)
+      , λ ne. at_take (set list i v) m k below ∙ at_set_other list i k v ne )
+
+mod _ {I P : Type 0} (pairs : List (I × P)) (heap qp : List ℕ) (head a : ℕ)
+    (placed : Placed pairs heap qp)
+    (some_pairs : 0 < length pairs)
+    (at_last : get_elem? heap (length pairs - 1) ≡ some head)
+    (at_a : get_elem? qp (length pairs - 1) ≡ some a) where
+
+  abbrev m : ℕ
+  m = length pairs - 1
+
+  -- The place of the heap that names the last pair of the map, and the one that names the pair that goes.
+  other_place : (k j : ℕ) → k < m → get_elem? heap k ≡ some j → (j ≢ head) × (j ≡ m → k ≡ a)
+  other_place k j below at =
+      let back = placed.1.1 k j at in
+      let qhead = placed.1.1 m head at_last in
+      ( λ e. absurd (omega only (some_ne (sym (subst (λ it. get_elem? qp it ≡ some k) e back) ∙ qhead), below))
+      , λ e. some_ne (sym (subst (λ it. get_elem? qp it ≡ some k) e back) ∙ at_a) )
+
+  pub a_before_last : head < m → a < m
+  a_before_last lt =
+      let a_at = placed.1.2 m a at_a in
+      elim (same_or_not a m) [
+        | inl am ↦ absurd (omega only (some_ne (sym (subst (λ x. get_elem? heap x ≡ some m) am a_at) ∙ at_last), lt))
+        | inr an ↦ omega only (an, at_bound heap a a_at, placed.0)
+      ]
+
+  pub removed : (heap2 : List ℕ)
+      → (head < m → heap2 ≡ set (take m heap) a head)
+      → (m ≤ head → heap2 ≡ take m heap)
+      → Placed (swapped_out head pairs) heap2 (take m (set qp head a))
+        × (view (swapped_out head pairs) heap2 ≡ view pairs (take m heap))
+  removed heap2 when_moved when_last =
+      let hl = placed.0 in
+      let ql = placed.1.0 in
+      let qhead = placed.1.1 m head at_last in
+      let head_in : head < length pairs = omega only (at_bound qp head qhead, ql, hl) in
+      let a_at : get_elem? heap a ≡ some m = placed.1.2 m a at_a in
+      let a_in : a < length pairs = omega only (at_bound heap a a_at, hl) in
+      let (e, is_e) = has_some pairs m (omega only some_pairs) in
+      let pairs2 = swapped_out head pairs in
+      let qp2 = take m (set qp head a) in
+      let size_take : length (take m heap) ≡ m = grind (length-take, hl, some_pairs) in
+      let size2 : length heap2 ≡ m = elim (the_cases head m) [
+        | inl lt ↦ ap length (when_moved lt) ∙ grind (lengths, size_take)
+        | inr ge ↦ ap length (when_last ge) ∙ size_take
+      ] in
+      let size_qp2 : length qp2 ≡ m = grind (length-take, lengths, ql, hl, some_pairs) in
+      let size_pairs2 : length pairs2 ≡ m = length_swapped_out pairs head e is_e in
+      let at_pairs2' = λ (k : ℕ) (below : k < m).
+            at_swapped_out pairs head k e head_in is_e below in
+      let pair_at : (k : ℕ) → k < m → (k ≡ head → get_elem? pairs2 k ≡ some e) × (k ≢ head → get_elem? pairs2 k ≡ get_elem? pairs k) =
+        λ k below.
+          ( λ eq. at_pairs2' k below ∙ subst (λ it. get_elem? (set pairs head e) it ≡ some e) (sym eq) (at_set_same pairs head e head_in)
+          , λ ne. at_pairs2' k below ∙ at_set_other pairs head k e ne ) in
+      let qp_at = λ (j : ℕ) (below : j < m). at_take_set qp m head j a below (omega only (head_in, ql, hl)) in
+      -- What `heap2` holds at a place.
+      let heap_at : (k : ℕ) → k < m
+            → ((head < m) × (k ≡ a) × (get_elem? heap2 k ≡ some head))
+              ⊎ (((head < m) → k ≢ a) × (get_elem? heap2 k ≡ get_elem? heap k)) =
+        λ k below. elim (the_cases head m) [
+          | inl lt ↦ elim (same_or_not k a) [
+            | inl ka ↦ inl (lt, ka,
+                ap (λ l. get_elem? l k) (when_moved lt)
+                  ∙ subst (λ it. get_elem? (set (take m heap) a head) it ≡ some head) (sym ka)
+                      (at_set_same (take m heap) a head (omega only (size_take, a_below lt))))
+            | inr kn ↦ inr (λ _. kn,
+                ap (λ l. get_elem? l k) (when_moved lt) ∙ at_set_other (take m heap) a k head kn
+                  ∙ at_take heap m k below)
+          ]
+          | inr ge ↦ inr (λ lt. absurd (omega only (lt, ge)),
+              ap (λ l. get_elem? l k) (when_last ge) ∙ at_take heap m k below)
+        ] in
+      let inverse2 : Inverse heap2 qp2 =
+        ( size_qp2 ∙ sym size2
+        , λ k j at.
+            let below : k < m = omega only (at_bound heap2 k at, size2) in
+            elim (heap_at k below) [
+              | inl it ↦
+                  let jh : j ≡ head = some_ne (sym at ∙ it.2) in
+                  subst (λ x. get_elem? qp2 x ≡ some k) (sym jh)
+                    ((qp_at head (it.0)).0 refl ∙ ap some (sym it.1))
+              | inr it ↦
+                  let hk : get_elem? heap k ≡ some j = sym it.1 ∙ at in
+                  let other = other_place k j below hk in
+                  let j_in : j < length pairs = below_of_placed pairs heap qp placed k j hk in
+                  let j_below : j < m = elim (same_or_not j m) [
+                    | inl jm ↦ elim (the_cases head m) [
+                      | inl lt ↦ absurd (it.0 lt (other.1 jm))
+                      | inr ge ↦ absurd (other.0 (omega only (jm, ge, head_in)))
+                    ]
+                    | inr jn ↦ omega only (jn, j_in)
+                  ] in
+                  (qp_at j j_below).1 other.0 ∙ placed.1.1 k j hk
+            ]
+        , λ j k at.
+            let below : j < m = omega only (at_bound qp2 j at, size_qp2) in
+            elim (same_or_not j head) [
+              | inl jh ↦
+                  let lt : head < m = omega only (jh, below) in
+                  let ka : k ≡ a = some_ne (sym at ∙ subst (λ x. get_elem? qp2 x ≡ some a) (sym jh) ((qp_at head lt).0 refl)) in
+                  elim (heap_at k (omega only (ka, a_below lt))) [
+                    | inl it ↦ it.2 ∙ ap some (sym jh)
+                    | inr it ↦ absurd (it.0 lt ka)
+                  ]
+              | inr jn ↦
+                  let qk : get_elem? qp j ≡ some k = sym ((qp_at j below).1 jn) ∙ at in
+                  let hk : get_elem? heap k ≡ some j = placed.1.2 j k qk in
+                  let k_in : k < length pairs = omega only (at_bound heap k hk, hl) in
+                  let k_below : k < m = elim (same_or_not k m) [
+                    | inl km ↦ absurd (jn (some_ne (sym (subst (λ x. get_elem? heap x ≡ some j) km hk) ∙ at_last)))
+                    | inr kn ↦ omega only (kn, k_in)
+                  ] in
+                  elim (heap_at k k_below) [
+                    | inl it ↦ absurd (omega only (some_ne (sym (subst (λ x. get_elem? heap x ≡ some j) it.1 hk) ∙ a_at), below))
+                    | inr it ↦ it.1 ∙ hk
+                  ]
+            ] ) in
+      let placed2 : Placed pairs2 heap2 qp2 = (size2 ∙ sym size_pairs2, inverse2) in
+      let below2 = below_of_placed pairs2 heap2 qp2 placed2 in
+      let below_take : Below pairs (take m heap) = λ k j at.
+        below_of_placed pairs heap qp placed k j
+          (sym (at_take heap m k (omega only (at_bound (take m heap) k at, size_take))) ∙ at) in
+      ( placed2
+      , ext_at (view pairs2 heap2) (view pairs (take m heap))
+          (view_length pairs2 heap2 below2 ∙ size2 ∙ sym size_take ∙ sym (view_length pairs (take m heap) below_take))
+          λ k inside.
+            let below : k < m = omega only (inside, view_length pairs2 heap2 below2, size2) in
+            let (j, hj) = has_some heap k (omega only (below, hl)) in
+            let hb : get_elem? (take m heap) k ≡ some j = at_take heap m k below ∙ hj in
+            let right = view_at pairs (take m heap) below_take k j hb in
+            elim (heap_at k below) [
+              | inl it ↦
+                  let jm : j ≡ m = some_ne (sym hj ∙ subst (λ x. get_elem? heap x ≡ some m) (sym it.1) a_at) in
+                  view_at pairs2 heap2 below2 k head it.2 ∙ (pair_at head it.0).0 refl ∙ sym is_e
+                    ∙ ap (get_elem? pairs) (sym jm) ∙ sym right
+              | inr it ↦
+                  let other = other_place k j below hj in
+                  view_at pairs2 heap2 below2 k j (it.1 ∙ hj) ∙ (pair_at j (j_less k j below hj it.0)).1 other.0 ∙ sym right
+            ] )
+    where
+      the_cases : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+      the_cases x y = omega
+
+      a_below : head < m → a < m
+      a_below lt = elim (same_or_not a m) [
+        | inl am ↦ absurd (omega only (some_ne (sym (subst (λ x. get_elem? heap x ≡ some m) am (placed.1.2 m a at_a)) ∙ at_last), lt))
+        | inr an ↦ omega only (an, at_bound heap a (placed.1.2 m a at_a), placed.0)
+      ]
+
+      j_less : (k j : ℕ) → k < m → get_elem? heap k ≡ some j → ((head < m) → k ≢ a) → j < m
+      j_less k j below hk not_a =
+          let other = other_place k j below hk in
+          let j_in = below_of_placed pairs heap qp placed k j hk in
+          elim (same_or_not j m) [
+            | inl jm ↦ elim (the_cases head m) [
+              | inl lt ↦ absurd (not_a lt (other.1 jm))
+              | inr ge ↦ absurd (other.0 (omega only (jm, ge, at_bound qp head (placed.1.1 m head at_last), placed.1.0, placed.0)))
+            ]
+            | inr jn ↦ omega only (jn, j_in)
+          ]

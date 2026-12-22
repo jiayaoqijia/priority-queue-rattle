@@ -1,0 +1,345 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `remove_at`: taking a pair out of the map and its place out of the heap.
+from RattleGenerated.Prelude use ThisTarget
+mod Taking {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.priority_queue.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_same, has_some
+from Rattle.indexmap.contracts use map-IndexMap-kept_invariants-Hidden, map-IndexMap-read-Hidden
+from Rattle.indexmap.specs use swapped_out
+from Rattle.priority_queue.crate.proofs.Places use some_ne
+from Rattle.priority_queue.crate.proofs.Removing use a_before_last, removed, swap_remove_is
+from Rattle.priority_queue.crate.proofs.Steps use view_swap
+from Rattle.priority_queue.crate.proofs.Views use
+    below_of_placed, none_some, some_inj, take_set_at, view_at, view_length, view_take
+from Rattle.priority_queue.specs use Placed, view
+from native.Bool use ltb
+from native.List use get_elem?, length, lengths, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+cond_true : {A : Type 0} (b : Bool) (x y : A) → b ≡ true → cond b x y ≡ x
+cond_true b x y e = subst (λ it. cond it x y ≡ x) (sym e) refl
+
+-- The facts that every goal of `remove_at` needs.
+record Step {I P : Type 0} (pairs : List (I × P)) (heap qp heap1 qp1 : List ℕ) (position : ℕ) : Type 0 where
+  head : ℕ
+  at_position : get_elem? heap position ≡ some head
+  placed1 : Placed pairs heap1 qp1
+  at_last : get_elem? heap1 (length pairs - 1) ≡ some head
+  head_in : head < length pairs
+  view1 : view pairs (take (length pairs - 1) heap1) ≡ swapped_out position (view pairs heap)
+
+step : {I P : Type 0} (pairs : List (I × P)) (heap qp heap1 qp1 : List ℕ) (position x y : ℕ)
+    → Placed pairs heap qp
+    → position < length heap
+    → get_elem? heap position ≡ some x
+    → get_elem? heap (length heap - 1) ≡ some y
+    → heap1 ≡ set (set heap position y) (length heap - 1) x
+    → Placed pairs heap1 qp1
+    → Step pairs heap qp heap1 qp1 position
+step pairs heap qp heap1 qp1 position x y placed inside hx hy is_heap1 placed1 =
+    let n = length pairs in
+    let hl = placed.0 in
+    let below = below_of_placed pairs heap qp placed in
+    let (px, is_px) = has_some pairs x (below position x hx) in
+    let (py, is_py) = has_some pairs y (below (length heap - 1) y hy) in
+    let list = view pairs heap in
+    let vsize = view_length pairs heap below in
+    let to_heap : n - 1 ≡ length heap - 1 = ap (λ k. k - 1) (sym hl) in
+    let at_last : get_elem? heap1 (n - 1) ≡ some x =
+      ap (λ l. get_elem? l (n - 1)) is_heap1
+        ∙ ap (λ i. get_elem? (set (set heap position y) (length heap - 1) x) i) to_heap
+        ∙ at_set_same (set heap position y) (length heap - 1) x (grind (lengths, inside)) in
+    let last_y : get_elem? list (length list - 1) ≡ some py =
+      ap (λ k. get_elem? list (k - 1)) vsize ∙ view_at pairs heap below (length heap - 1) y hy ∙ is_py in
+    let swapped : swapped_out position list ≡ take (length list - 1) (set list position py) =
+      ap (λ o. elim o [ some it ↦ take (length list - 1) (set list position it) | none ↦ [] ]) last_y in
+    let m_is : n - 1 ≡ length list - 1 = omega only (hl, vsize) in
+    let view1 =
+      view_take pairs heap1 (below_of_placed pairs heap1 qp1 placed1) (n - 1)
+        ∙ ap (λ l. take (n - 1) (view pairs l)) is_heap1
+        ∙ ap (take (n - 1)) (view_swap pairs heap below position (length heap - 1) x y px py is_px is_py
+            (below (length heap - 1) y hy))
+        ∙ subst (λ k. take (n - 1) (set (set list position py) k px) ≡ take (n - 1) (set list position py))
+            to_heap
+            (take_set_at (set list position py) (n - 1) px)
+        ∙ ap (λ k. take k (set list position py)) m_is
+        ∙ sym swapped in
+    record {
+      head = x; at_position = hx; placed1 = placed1; at_last = at_last;
+      head_in = below position x hx; view1 = view1;
+    }
+
+pub heap-remove_at-in_bounds-value-2
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-remove_at-in_bounds-value-2-goal
+heap-remove_at-in_bounds-value-2 g known =
+    let pairs = known.args.map.old in
+    let heap = known.args.heap.old in
+    let qp = known.args.qp.old in
+    let position = known.args.position in
+    let placed = known.requires.placed in
+    let hl = placed.0 in
+    let sw = known.swap.ensures.swaps in
+    let e_last : known.last.result ≡ length heap - 1 = known.last.is ∙ ap (λ k. k - 1) known.len.ensures.value in
+    let hy : get_elem? heap (length heap - 1) ≡ some sw.1 = ap (λ i. get_elem? heap i) (sym e_last) ∙ sw.3 in
+    let heap1 = known.borrow-swap-2.new in
+    let qp1 = known.borrow-swap.new in
+    let is_heap1 : heap1 ≡ set (set heap position sw.1) (length heap - 1) sw.0 =
+      sw.4 ∙ ap (λ k. set (set heap position sw.1) k sw.0) e_last in
+    let size1 : length heap1 ≡ length pairs = ap length sw.4 ∙ grind (lengths, hl) in
+    let placed1 : Placed pairs heap1 qp1 = (size1, known.swap.ensures.value) in
+    let st = step pairs heap qp heap1 qp1 position sw.0 sw.1 placed known.requires.fits sw.2 hy is_heap1 placed1 in
+    let n = length pairs in
+    let some_pairs : 0 < n = omega only (known.requires.fits, hl) in
+    let ql1 : length qp1 ≡ length heap1 = known.swap.ensures.value.0 in
+    let (a, at_a) = has_some qp1 (n - 1) (omega only (ql1, size1, some_pairs)) in
+    let head = known.in-Some.field-0 in
+    let head_is : head ≡ st.head =
+      some_inj (sym known.in-Some.is ∙ known.pop.ensures.last ∙ ap (λ i. get_elem? heap1 (i - 1)) size1 ∙ st.at_last) in
+    let at_last : get_elem? heap1 (n - 1) ≡ some head = st.at_last ∙ ap some (sym head_is) in
+    let head_in : head < n = subst (λ h. h < n) (sym head_is) st.head_in in
+    let rest : known.borrow-pop.new ≡ take (n - 1) heap1 =
+      known.pop.ensures.rest ∙ ap (λ k. take (k - 1) heap1) size1 in
+    let m_is : known.last.result ≡ n - 1 = e_last ∙ ap (λ k. k - 1) hl in
+    let v_is : known.element-value.value ≡ a =
+      some_inj (sym known.element-value.is ∙ ap (λ l. get_elem? l known.last.result) known.deref-at.ensures.value
+        ∙ ap (λ i. get_elem? qp1 i) m_is ∙ at_a) in
+    let a_lt = a_before_last pairs heap1 qp1 head a placed1 some_pairs at_last at_a
+      (omega only (known.if-head-last.is, m_is)) in
+    let len_old : length known.deref_mut.result.old ≡ n - 1 =
+      ap length (known.deref_mut.ensures.before ∙ rest) ∙ grind (lengths, size1, some_pairs) in
+    omega only (v_is, a_lt, len_old)
+
+pub heap-remove_at-swap_remove-allowed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-remove_at-swap_remove-allowed-goal
+heap-remove_at-swap_remove-allowed g known =
+    let pairs = known.args.map.old in
+    let heap = known.args.heap.old in
+    let qp = known.args.qp.old in
+    let position = known.args.position in
+    let placed = known.requires.placed in
+    let hl = placed.0 in
+    let sw = known.swap.ensures.swaps in
+    let e_last : known.last.result ≡ length heap - 1 = known.last.is ∙ ap (λ k. k - 1) known.len.ensures.value in
+    let hy : get_elem? heap (length heap - 1) ≡ some sw.1 = ap (λ i. get_elem? heap i) (sym e_last) ∙ sw.3 in
+    let heap1 = known.borrow-swap-2.new in
+    let qp1 = known.borrow-swap.new in
+    let is_heap1 : heap1 ≡ set (set heap position sw.1) (length heap - 1) sw.0 =
+      sw.4 ∙ ap (λ k. set (set heap position sw.1) k sw.0) e_last in
+    let size1 : length heap1 ≡ length pairs = ap length sw.4 ∙ grind (lengths, hl) in
+    let placed1 : Placed pairs heap1 qp1 = (size1, known.swap.ensures.value) in
+    let st = step pairs heap qp heap1 qp1 position sw.0 sw.1 placed known.requires.fits sw.2 hy is_heap1 placed1 in
+    let n = length pairs in
+    let some_pairs : 0 < n = omega only (known.requires.fits, hl) in
+    let ql1 : length qp1 ≡ length heap1 = known.swap.ensures.value.0 in
+    let (a, at_a) = has_some qp1 (n - 1) (omega only (ql1, size1, some_pairs)) in
+    let head = known.in-Some.field-0 in
+    let head_is : head ≡ st.head =
+      some_inj (sym known.in-Some.is ∙ known.pop.ensures.last ∙ ap (λ i. get_elem? heap1 (i - 1)) size1 ∙ st.at_last) in
+    let at_last : get_elem? heap1 (n - 1) ≡ some head = st.at_last ∙ ap some (sym head_is) in
+    let head_in : head < n = subst (λ h. h < n) (sym head_is) st.head_in in
+    let rest : known.borrow-pop.new ≡ take (n - 1) heap1 =
+      known.pop.ensures.rest ∙ ap (λ k. take (k - 1) heap1) size1 in
+    let m_is : known.last.result ≡ n - 1 = e_last ∙ ap (λ k. k - 1) hl in
+    λ outside. absurd (omega only (outside, head_in, ql1, size1))
+
+pub heap-remove_at-unreachable!abort-in-None-allowed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-remove_at-unreachable!abort-in-None-allowed-goal
+heap-remove_at-unreachable!abort-in-None-allowed g known =
+    let pairs = known.args.map.old in
+    let heap = known.args.heap.old in
+    let qp = known.args.qp.old in
+    let position = known.args.position in
+    let placed = known.requires.placed in
+    let hl = placed.0 in
+    let sw = known.swap.ensures.swaps in
+    let e_last : known.last.result ≡ length heap - 1 = known.last.is ∙ ap (λ k. k - 1) known.len.ensures.value in
+    let hy : get_elem? heap (length heap - 1) ≡ some sw.1 = ap (λ i. get_elem? heap i) (sym e_last) ∙ sw.3 in
+    let heap1 = known.borrow-swap-2.new in
+    let qp1 = known.borrow-swap.new in
+    let is_heap1 : heap1 ≡ set (set heap position sw.1) (length heap - 1) sw.0 =
+      sw.4 ∙ ap (λ k. set (set heap position sw.1) k sw.0) e_last in
+    let size1 : length heap1 ≡ length pairs = ap length sw.4 ∙ grind (lengths, hl) in
+    let placed1 : Placed pairs heap1 qp1 = (size1, known.swap.ensures.value) in
+    let st = step pairs heap qp heap1 qp1 position sw.0 sw.1 placed known.requires.fits sw.2 hy is_heap1 placed1 in
+    let n = length pairs in
+    let some_pairs : 0 < n = omega only (known.requires.fits, hl) in
+    let ql1 : length qp1 ≡ length heap1 = known.swap.ensures.value.0 in
+    let (a, at_a) = has_some qp1 (n - 1) (omega only (ql1, size1, some_pairs)) in
+    let head = known.in-Some.field-0 in
+    let head_is : head ≡ st.head =
+      some_inj (sym known.in-Some.is ∙ known.pop.ensures.last ∙ ap (λ i. get_elem? heap1 (i - 1)) size1 ∙ st.at_last) in
+    let at_last : get_elem? heap1 (n - 1) ≡ some head = st.at_last ∙ ap some (sym head_is) in
+    let head_in : head < n = subst (λ h. h < n) (sym head_is) st.head_in in
+    let rest : known.borrow-pop.new ≡ take (n - 1) heap1 =
+      known.pop.ensures.rest ∙ ap (λ k. take (k - 1) heap1) size1 in
+    let m_is : known.last.result ≡ n - 1 = e_last ∙ ap (λ k. k - 1) hl in
+    let (p, is_p) = has_some pairs head head_in in
+    λ _. absurd (none_some (sym known.in-None-swap_remove_index.is ∙ known.swap_remove_index.ensures.value ∙ is_p))
+
+pub heap-remove_at-returns-clause-taken
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-remove_at-returns-clause-taken-goal
+heap-remove_at-returns-clause-taken g known =
+    let pairs = known.args.map.old in
+    let heap = known.args.heap.old in
+    let qp = known.args.qp.old in
+    let position = known.args.position in
+    let placed = known.requires.placed in
+    let hl = placed.0 in
+    let sw = known.swap.ensures.swaps in
+    let e_last : known.last.result ≡ length heap - 1 = known.last.is ∙ ap (λ k. k - 1) known.len.ensures.value in
+    let hy : get_elem? heap (length heap - 1) ≡ some sw.1 = ap (λ i. get_elem? heap i) (sym e_last) ∙ sw.3 in
+    let heap1 = known.borrow-swap-2.new in
+    let qp1 = known.borrow-swap.new in
+    let is_heap1 : heap1 ≡ set (set heap position sw.1) (length heap - 1) sw.0 =
+      sw.4 ∙ ap (λ k. set (set heap position sw.1) k sw.0) e_last in
+    let size1 : length heap1 ≡ length pairs = ap length sw.4 ∙ grind (lengths, hl) in
+    let placed1 : Placed pairs heap1 qp1 = (size1, known.swap.ensures.value) in
+    let st = step pairs heap qp heap1 qp1 position sw.0 sw.1 placed known.requires.fits sw.2 hy is_heap1 placed1 in
+    let n = length pairs in
+    let some_pairs : 0 < n = omega only (known.requires.fits, hl) in
+    let ql1 : length qp1 ≡ length heap1 = known.swap.ensures.value.0 in
+    let (a, at_a) = has_some qp1 (n - 1) (omega only (ql1, size1, some_pairs)) in
+    let head = known.in-Some.field-0 in
+    let head_is : head ≡ st.head =
+      some_inj (sym known.in-Some.is ∙ known.pop.ensures.last ∙ ap (λ i. get_elem? heap1 (i - 1)) size1 ∙ st.at_last) in
+    let at_last : get_elem? heap1 (n - 1) ≡ some head = st.at_last ∙ ap some (sym head_is) in
+    let head_in : head < n = subst (λ h. h < n) (sym head_is) st.head_in in
+    let rest : known.borrow-pop.new ≡ take (n - 1) heap1 =
+      known.pop.ensures.rest ∙ ap (λ k. take (k - 1) heap1) size1 in
+    let m_is : known.last.result ≡ n - 1 = e_last ∙ ap (λ k. k - 1) hl in
+    let map_new : known.args.map.new ≡ swapped_out head pairs =
+      known.swap_remove_index.ensures.after ∙ cond_true (ltb head n) (swapped_out head pairs) pairs (grind only (head_in)) in
+    ( head
+    , st.at_position ∙ ap some (sym head_is)
+    , sym known.swap_remove_index.ensures.value ∙ known.in-Some-swap_remove_index.is
+    , map_new )
+
+pub heap-remove_at-returns-clause-placed
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-remove_at-returns-clause-placed-goal
+heap-remove_at-returns-clause-placed g known =
+    let pairs = known.args.map.old in
+    let heap = known.args.heap.old in
+    let qp = known.args.qp.old in
+    let position = known.args.position in
+    let placed = known.requires.placed in
+    let hl = placed.0 in
+    let sw = known.swap.ensures.swaps in
+    let e_last : known.last.result ≡ length heap - 1 = known.last.is ∙ ap (λ k. k - 1) known.len.ensures.value in
+    let hy : get_elem? heap (length heap - 1) ≡ some sw.1 = ap (λ i. get_elem? heap i) (sym e_last) ∙ sw.3 in
+    let heap1 = known.borrow-swap-2.new in
+    let qp1 = known.borrow-swap.new in
+    let is_heap1 : heap1 ≡ set (set heap position sw.1) (length heap - 1) sw.0 =
+      sw.4 ∙ ap (λ k. set (set heap position sw.1) k sw.0) e_last in
+    let size1 : length heap1 ≡ length pairs = ap length sw.4 ∙ grind (lengths, hl) in
+    let placed1 : Placed pairs heap1 qp1 = (size1, known.swap.ensures.value) in
+    let st = step pairs heap qp heap1 qp1 position sw.0 sw.1 placed known.requires.fits sw.2 hy is_heap1 placed1 in
+    let n = length pairs in
+    let some_pairs : 0 < n = omega only (known.requires.fits, hl) in
+    let ql1 : length qp1 ≡ length heap1 = known.swap.ensures.value.0 in
+    let (a, at_a) = has_some qp1 (n - 1) (omega only (ql1, size1, some_pairs)) in
+    let head = known.in-Some.field-0 in
+    let head_is : head ≡ st.head =
+      some_inj (sym known.in-Some.is ∙ known.pop.ensures.last ∙ ap (λ i. get_elem? heap1 (i - 1)) size1 ∙ st.at_last) in
+    let at_last : get_elem? heap1 (n - 1) ≡ some head = st.at_last ∙ ap some (sym head_is) in
+    let head_in : head < n = subst (λ h. h < n) (sym head_is) st.head_in in
+    let rest : known.borrow-pop.new ≡ take (n - 1) heap1 =
+      known.pop.ensures.rest ∙ ap (λ k. take (k - 1) heap1) size1 in
+    let m_is : known.last.result ≡ n - 1 = e_last ∙ ap (λ k. k - 1) hl in
+    let map_new : known.args.map.new ≡ swapped_out head pairs =
+      known.swap_remove_index.ensures.after ∙ cond_true (ltb head n) (swapped_out head pairs) pairs (grind only (head_in)) in
+    let at_a' : get_elem? qp1 (length qp1 - 1) ≡ some a = ap (λ k. get_elem? qp1 (k - 1)) (ql1 ∙ size1) ∙ at_a in
+    let qp_new : known.args.qp.new ≡ take (n - 1) (set qp1 head a) =
+      known.swap_remove.ensures.rest ∙ swap_remove_is qp1 head known.swap_remove.result a at_a'
+        ∙ ap (λ k. take (k - 1) (set qp1 head a)) (ql1 ∙ size1) in
+    let heap2 = known.args.heap.new in
+    let r = removed pairs heap1 qp1 head a placed1 some_pairs at_last at_a heap2
+      (λ lt. elim known.if-head-last.branch [
+        | inl way ↦
+            let v_is : way.element-value.value ≡ a =
+              some_inj (sym way.element-value.is ∙ ap (λ l. get_elem? l known.last.result) way.deref-at.ensures.value
+                ∙ ap (λ i. get_elem? qp1 i) m_is ∙ at_a) in
+            sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ l. set l way.element-value.value head) (way.deref_mut.ensures.before ∙ rest)
+              ∙ ap (λ x. set (take (n - 1) heap1) x head) v_is
+        | inr way ↦ absurd (omega only (lt, way.if-head-last.is, m_is))
+      ])
+      (λ ge. elim known.if-head-last.branch [
+        | inl way ↦ absurd (omega only (ge, way.if-head-last.is, m_is))
+        | inr way ↦ way.end-heap ∙ rest
+      ]) in
+    subst (λ mp. Placed mp heap2 known.args.qp.new) (sym map_new)
+      (subst (λ q. Placed (swapped_out head pairs) heap2 q) (sym qp_new) r.0)
+
+pub heap-remove_at-returns-clause-view
+    : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄
+    → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄
+    → needs.heap-remove_at-returns-clause-view-goal
+heap-remove_at-returns-clause-view g known =
+    let pairs = known.args.map.old in
+    let heap = known.args.heap.old in
+    let qp = known.args.qp.old in
+    let position = known.args.position in
+    let placed = known.requires.placed in
+    let hl = placed.0 in
+    let sw = known.swap.ensures.swaps in
+    let e_last : known.last.result ≡ length heap - 1 = known.last.is ∙ ap (λ k. k - 1) known.len.ensures.value in
+    let hy : get_elem? heap (length heap - 1) ≡ some sw.1 = ap (λ i. get_elem? heap i) (sym e_last) ∙ sw.3 in
+    let heap1 = known.borrow-swap-2.new in
+    let qp1 = known.borrow-swap.new in
+    let is_heap1 : heap1 ≡ set (set heap position sw.1) (length heap - 1) sw.0 =
+      sw.4 ∙ ap (λ k. set (set heap position sw.1) k sw.0) e_last in
+    let size1 : length heap1 ≡ length pairs = ap length sw.4 ∙ grind (lengths, hl) in
+    let placed1 : Placed pairs heap1 qp1 = (size1, known.swap.ensures.value) in
+    let st = step pairs heap qp heap1 qp1 position sw.0 sw.1 placed known.requires.fits sw.2 hy is_heap1 placed1 in
+    let n = length pairs in
+    let some_pairs : 0 < n = omega only (known.requires.fits, hl) in
+    let ql1 : length qp1 ≡ length heap1 = known.swap.ensures.value.0 in
+    let (a, at_a) = has_some qp1 (n - 1) (omega only (ql1, size1, some_pairs)) in
+    let head = known.in-Some.field-0 in
+    let head_is : head ≡ st.head =
+      some_inj (sym known.in-Some.is ∙ known.pop.ensures.last ∙ ap (λ i. get_elem? heap1 (i - 1)) size1 ∙ st.at_last) in
+    let at_last : get_elem? heap1 (n - 1) ≡ some head = st.at_last ∙ ap some (sym head_is) in
+    let head_in : head < n = subst (λ h. h < n) (sym head_is) st.head_in in
+    let rest : known.borrow-pop.new ≡ take (n - 1) heap1 =
+      known.pop.ensures.rest ∙ ap (λ k. take (k - 1) heap1) size1 in
+    let m_is : known.last.result ≡ n - 1 = e_last ∙ ap (λ k. k - 1) hl in
+    let map_new : known.args.map.new ≡ swapped_out head pairs =
+      known.swap_remove_index.ensures.after ∙ cond_true (ltb head n) (swapped_out head pairs) pairs (grind only (head_in)) in
+    let at_a' : get_elem? qp1 (length qp1 - 1) ≡ some a = ap (λ k. get_elem? qp1 (k - 1)) (ql1 ∙ size1) ∙ at_a in
+    let qp_new : known.args.qp.new ≡ take (n - 1) (set qp1 head a) =
+      known.swap_remove.ensures.rest ∙ swap_remove_is qp1 head known.swap_remove.result a at_a'
+        ∙ ap (λ k. take (k - 1) (set qp1 head a)) (ql1 ∙ size1) in
+    let heap2 = known.args.heap.new in
+    let r = removed pairs heap1 qp1 head a placed1 some_pairs at_last at_a heap2
+      (λ lt. elim known.if-head-last.branch [
+        | inl way ↦
+            let v_is : way.element-value.value ≡ a =
+              some_inj (sym way.element-value.is ∙ ap (λ l. get_elem? l known.last.result) way.deref-at.ensures.value
+                ∙ ap (λ i. get_elem? qp1 i) m_is ∙ at_a) in
+            sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ l. set l way.element-value.value head) (way.deref_mut.ensures.before ∙ rest)
+              ∙ ap (λ x. set (take (n - 1) heap1) x head) v_is
+        | inr way ↦ absurd (omega only (lt, way.if-head-last.is, m_is))
+      ])
+      (λ ge. elim known.if-head-last.branch [
+        | inl way ↦ absurd (omega only (ge, way.if-head-last.is, m_is))
+        | inr way ↦ way.end-heap ∙ rest
+      ]) in
+    ap (λ mp. view mp heap2) map_new ∙ r.1 ∙ st.view1

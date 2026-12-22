@@ -1,0 +1,75 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The two lists of places: a swap of two places of the heap keeps them the inverse of each other.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.priority_queue.specs use Inverse
+from native.List use get_elem?, length, lengths, set
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  -- What two writes leave at a place.
+  pub at_two : (l : List A) (i1 i2 k : ℕ) (v1 v2 : A) → k < length l
+      → ((k ≡ i2) × (get_elem? (set (set l i1 v1) i2 v2) k ≡ some v2))
+        ⊎ ((k ≢ i2) × (k ≡ i1) × (get_elem? (set (set l i1 v1) i2 v2) k ≡ some v1))
+        ⊎ ((k ≢ i2) × (k ≢ i1) × (get_elem? (set (set l i1 v1) i2 v2) k ≡ get_elem? l k))
+  at_two l i1 i2 k v1 v2 inside = elim (same_or_not k i2) [
+    | inl second ↦ inl (second,
+        subst (λ it. get_elem? (set (set l i1 v1) i2 v2) it ≡ some v2) (sym second)
+          (at_set_same (set l i1 v1) i2 v2 (omega only (second, inside, lengths))))
+    | inr other2 ↦ elim (same_or_not k i1) [
+      | inl first ↦ inr (inl (other2, first,
+          at_set_other (set l i1 v1) i2 k v2 other2
+            ∙ subst (λ it. get_elem? (set l i1 v1) it ≡ some v1) (sym first)
+                (at_set_same l i1 v1 (omega only (first, inside)))))
+      | inr other1 ↦ inr (inr (other2, other1, at_set_other (set l i1 v1) i2 k v2 other2 ∙ at_set_other l i1 k v1 other1))
+    ]
+  ]
+
+pub some_ne : {x y : ℕ} → some x ≡ some y → x ≡ y
+some_ne {x = x} e = ap (λ o. elim o [ some it ↦ it | none ↦ x ]) e
+
+-- A swap of the places `a` and `b` of the heap, and of the places in the heap of their pairs.
+pub inverse_swap : (heap qp : List ℕ) (a b x y : ℕ)
+    → Inverse heap qp
+    → a < length heap → b < length heap
+    → get_elem? heap a ≡ some x → get_elem? heap b ≡ some y
+    → Inverse (set (set heap a y) b x) (set (set qp x b) y a)
+inverse_swap heap qp a b x y inverse in_a in_b is_x is_y =
+    let qa = inverse.1 a x is_x in
+    let qb = inverse.1 b y is_y in
+    let x_in = at_bound qp x qa in
+    let y_in = at_bound qp y qb in
+    ( omega only (inverse.0, lengths)
+    , λ k j at.
+        let k_in : k < length heap = omega only (at_bound _ k at, lengths) in
+        let hk = at_two heap a b k y x k_in in
+        let (j0, is_j0) = has_some heap k k_in in
+        let back = inverse.1 k j0 is_j0 in
+        let j_in : j < length qp = elim hk [
+          | inl it ↦ omega only (some_ne (sym it.1 ∙ at), x_in)
+          | inr rest ↦ elim rest [
+            | inl it ↦ omega only (some_ne (sym it.2 ∙ at), y_in)
+            | inr it ↦ at_bound qp j (inverse.1 k j (sym it.2 ∙ at))
+          ]
+        ] in
+        let qj = at_two qp x y j b a j_in in
+        grind only (at, hk, qj, qa, qb, is_x, is_y, back, is_j0, some_ne)
+    , λ j k at.
+        let j_in : j < length qp = omega only (at_bound _ j at, lengths) in
+        let qj = at_two qp x y j b a j_in in
+        let (k0, is_k0) = has_some qp j j_in in
+        let forth = inverse.2 j k0 is_k0 in
+        let k_in : k < length heap = elim qj [
+          | inl it ↦ omega only (some_ne (sym it.1 ∙ at), in_a)
+          | inr rest ↦ elim rest [
+            | inl it ↦ omega only (some_ne (sym it.2 ∙ at), in_b)
+            | inr it ↦ at_bound heap k (inverse.2 j k (sym it.2 ∙ at))
+          ]
+        ] in
+        let hk = at_two heap a b k y x k_in in
+        grind only (at, hk, qj, qa, qb, is_x, is_y, forth, is_k0, some_ne) )

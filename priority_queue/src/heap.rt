@@ -1,0 +1,190 @@
+// Copyright 2026 The priority-queue-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The heap of places: moving a pair up or down, and taking one out.
+//!
+//! `heap[k]` is the place in the map of the pair at place `k` of the heap, and `qp[j]` the place in the heap of the
+//! pair at place `j` of the map. The children of `k` are at `2 * k + 1` and `2 * k + 2`.
+
+ghost { from native.List use get_elem?, set };
+
+use core::cmp::Ordering;
+use indexmap::{IndexMap, SteadyHasher};
+use std::hash::Hash;
+use std::vec::Vec;
+
+#[inline]
+pub(crate) fn is_less<P: Ord>(x: &P, y: &P) -> bool
+    ensures { result ≡ specs.is_less P-Ord.cmp x.now y.now }
+{
+    match x.cmp(y) {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+/// Whether the pair at place `a` of the heap has a lesser priority than that at place `b`.
+#[inline]
+fn is_less_at<I: Hash, P: Ord, S: SteadyHasher>(map: &IndexMap<I, P, S>, heap: &Vec<usize>, a: usize, b: usize) -> bool
+    requires placed { (length heap.now ≡ length map.now) × ((k j : ℕ) → get_elem? heap.now k ≡ Some j → j < length map.now) }
+    requires { (a < length heap.now) × (b < length heap.now) }
+    ensures {
+        (x y : I × P)
+        → get_elem? (specs.view map.now heap.now) a ≡ Some x
+        → get_elem? (specs.view map.now heap.now) b ≡ Some y
+        → result ≡ specs.is_less P-Ord.cmp x.1 y.1
+    }
+{
+    match map.get_index(heap[a]) {
+        Some((_, x)) => match map.get_index(heap[b]) {
+            Some((_, y)) => is_less(x, y),
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// Two places of the heap change their pairs.
+#[inline]
+fn swap(heap: &mut Vec<usize>, qp: &mut Vec<usize>, a: usize, b: usize)
+    requires inverse { specs.Inverse heap.old qp.old }
+    requires fits { (a < length heap.old) × (b < length heap.old) }
+    ensures { specs.Inverse heap.new qp.new }
+    ensures swaps {
+        (x y : ℕ) × (get_elem? heap.old a ≡ Some x) × (get_elem? heap.old b ≡ Some y)
+        × (heap.new ≡ set (set heap.old a y) b x)
+    }
+{
+    let x = heap[a];
+    let y = heap[b];
+    qp.swap(x, y);
+    heap.swap(a, b);
+}
+
+/// Moves the pair at `position` up while its parent has a lesser priority, and gives the place where it stops.
+pub(crate) fn bubble_up<I: Hash, P: Ord, S: SteadyHasher>(
+    map: &IndexMap<I, P, S>,
+    heap: &mut Vec<usize>,
+    qp: &mut Vec<usize>,
+    position: usize,
+) -> usize
+    requires placed { specs.Placed map.now heap.old qp.old }
+    requires fits { position < length heap.old }
+    requires around { specs.Around P-Ord.cmp map.now heap.old position }
+    ensures placed { specs.Placed map.now heap.new qp.new }
+    ensures fits { result < length heap.new }
+    ensures around { specs.Around P-Ord.cmp map.now heap.new result }
+    ensures under { specs.Under P-Ord.cmp map.now heap.new result }
+    ensures settled { specs.But P-Ord.cmp map.now heap.old position → specs.IsOrdered P-Ord.cmp map.now heap.new }
+{
+    let mut position = position;
+    while position > 0 {
+        let parent = (position - 1) / 2;
+        if !is_less_at(map, heap, parent, position) {
+            break;
+        }
+        swap(heap, qp, position, parent);
+        position = parent;
+    }
+    position
+}
+
+/// Of the places `a` and `b` of the heap, the one whose pair has the greater priority. `a` wins if they are equal.
+#[inline]
+fn greater_of<I: Hash, P: Ord, S: SteadyHasher>(map: &IndexMap<I, P, S>, heap: &Vec<usize>, a: usize, b: usize) -> usize
+    requires placed { (length heap.now ≡ length map.now) × ((k j : ℕ) → get_elem? heap.now k ≡ Some j → j < length map.now) }
+    requires fits { (a < length heap.now) × (b < length heap.now) }
+    ensures which { (result ≡ a) ⊎ (result ≡ b) }
+    ensures above_a { specs.Above P-Ord.cmp map.now heap.now result a }
+    ensures above_b { specs.Above P-Ord.cmp map.now heap.now result b }
+{
+    if is_less_at(map, heap, a, b) {
+        b
+    } else {
+        a
+    }
+}
+
+/// The place of the greatest of the pair at `place` and its children. Of equal ones, the first wins.
+#[inline]
+fn largest_of<I: Hash, P: Ord, S: SteadyHasher>(map: &IndexMap<I, P, S>, heap: &Vec<usize>, place: usize) -> usize
+    requires placed { (length heap.now ≡ length map.now) × ((k j : ℕ) → get_elem? heap.now k ≡ Some j → j < length map.now) }
+    requires fits { place < length heap.now }
+    ensures fits { result < length heap.now }
+    ensures which { (result ≡ place) ⊎ ((0 < result) × (specs.binary_heap.parent result ≡ place)) }
+    ensures largest { specs.Largest P-Ord.cmp map.now heap.now place result }
+{
+    let len = heap.len();
+    let left = 2 * place + 1;
+    if left < len {
+        let greater = greater_of(map, heap, place, left);
+        let right = left + 1;
+        if right < len {
+            greater_of(map, heap, greater, right)
+        } else {
+            greater
+        }
+    } else {
+        place
+    }
+}
+
+/// Moves the pair at `position` down while a child has a greater priority, past the greater child.
+pub(crate) fn heapify<I: Hash, P: Ord, S: SteadyHasher>(
+    map: &IndexMap<I, P, S>,
+    heap: &mut Vec<usize>,
+    qp: &mut Vec<usize>,
+    position: usize,
+)
+    requires placed { specs.Placed map.now heap.old qp.old }
+    requires fits { position < length heap.old }
+    requires around { specs.Around P-Ord.cmp map.now heap.old position }
+    requires under { specs.Under P-Ord.cmp map.now heap.old position }
+    ensures placed { specs.Placed map.now heap.new qp.new }
+    ensures ordered { specs.IsOrdered P-Ord.cmp map.now heap.new }
+{
+    if heap.len() <= 1 {
+        return;
+    }
+    let mut position = position;
+    let mut largest = largest_of(map, heap, position);
+    while largest != position {
+        swap(heap, qp, position, largest);
+        position = largest;
+        largest = largest_of(map, heap, position);
+    }
+}
+
+/// Takes out the pair at `position` of the heap. The last place of the heap moves there, and the last pair of the map
+/// moves to the place in the map of the one that goes. This leaves the same lists as the crate's `swap_remove`.
+pub(crate) fn remove_at<I: Hash, P: Ord, S: SteadyHasher>(
+    map: &mut IndexMap<I, P, S>,
+    heap: &mut Vec<usize>,
+    qp: &mut Vec<usize>,
+    position: usize,
+) -> (I, P)
+    requires placed { specs.Placed map.old heap.old qp.old }
+    requires fits { position < length heap.old }
+    ensures taken {
+        (head : ℕ) × (get_elem? heap.old position ≡ Some head) × (get_elem? map.old head ≡ Some result)
+        × (map.new ≡ specs.swapped_out head map.old)
+    }
+    ensures placed { specs.Placed map.new heap.new qp.new }
+    ensures view { specs.view map.new heap.new ≡ specs.swapped_out position (specs.view map.old heap.old) }
+{
+    let last = heap.len() - 1;
+    swap(heap, qp, position, last);
+    let head = match heap.pop() {
+        Some(head) => head,
+        None => unreachable!(),
+    };
+    if head < last {
+        let at = qp[last];
+        heap[at] = head;
+    }
+    qp.swap_remove(head);
+    match map.swap_remove_index(head) {
+        Some(pair) => pair,
+        None => unreachable!(),
+    }
+}

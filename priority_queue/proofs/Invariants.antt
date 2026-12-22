@@ -1,0 +1,39 @@
+-- Copyright 2026 The priority-queue-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.priority_queue.crate.given {𝓁} as asked_for
+from Rattle.indexmap.contracts use map-IndexMap-kept_invariants-Hidden, map-IndexMap-read-Hidden
+from Rattle.priority_queue.specs use Around, But, Largest, Placed, Under
+from Rattle.std.specs.Collections.BinaryHeap use parent
+from native.List use length
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The pair that moves is at `position`, and the rest is a heap.
+abbrev pub heap-bubble_up : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄ → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄ → (g : _) → asked_for.heap-bubble_up-given g
+heap-bubble_up g = record {
+  loop-position = λ now.
+      Placed now.map.now now.heap.old now.qp.old
+      × (now.position < length now.heap.old)
+      × Around g.P-Ord.cmp now.map.now now.heap.old now.position
+      × (But g.P-Ord.cmp now.map.now now.args.heap.old now.args.position
+          → But g.P-Ord.cmp now.map.now now.heap.old now.position);
+  loop-position-measure = λ now. now.position;
+}
+
+-- The pair that moves is at `position`, and `largest` is the place of the greatest of it and its children.
+abbrev pub heap-heapify : ⦃the-map-IndexMap-read : map-IndexMap-read-Hidden {𝓁}⦄ → ⦃the-map-IndexMap-kept_invariants : map-IndexMap-kept_invariants-Hidden {𝓁}⦄ → (g : _) → asked_for.heap-heapify-given g
+heap-heapify g = record {
+  loop-largest = λ now.
+      Placed now.map.now now.heap.old now.qp.old
+      × (now.position < length now.heap.old)
+      × (now.largest < length now.heap.old)
+      × Around g.P-Ord.cmp now.map.now now.heap.old now.position
+      × Under g.P-Ord.cmp now.map.now now.heap.old now.position
+      × ((now.largest ≡ now.position) ⊎ ((0 < now.largest) × (parent now.largest ≡ now.position)))
+      × Largest g.P-Ord.cmp now.map.now now.heap.old now.position now.largest;
+  loop-largest-measure = λ now. length now.heap - now.position;
+}
